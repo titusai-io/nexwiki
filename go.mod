@@ -3,7 +3,7 @@ module nexwiki
 go 1.27.4
 
 require (
-	github.com/blevesearch/bleve/v2 v2.6.3
+	github.com/blevesearch/bleve/v2 v2.6.4
 	gopkg.in/yaml.v3 v3.0.1
 )
 
