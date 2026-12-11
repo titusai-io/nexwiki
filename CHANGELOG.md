@@ -6,9 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-11
+
 ### Changed
 - **NexWiki moved to the `titusai-io` organization**: the repository is now `titusai-io/nexwiki`, maintained by Titus AI LLC, and stays MIT-licensed. GitHub redirects the old `gruberchris/nexwiki` URLs, git remotes and release downloads, so existing install commands keep working.
 - **BREAKING: the container image moved to `ghcr.io/titusai-io/nexwiki`**: 0.24.0 was republished there, and every later release publishes there. `ghcr.io/gruberchris/nexwiki` is not redirected and stays at 0.24.0, so update any `docker pull`, Compose file or `IMAGE` override that names it. Earlier versions remain only at the old path. The Docker runner scripts and guides use the new image.
+
+### Security
+- **Go standard-library advisories are fixed**: 0.24.0 was built with Go 1.27.1, which `govulncheck` flagged with the standard-library advisories GO-2026-6603 through GO-2026-6617. This release builds with Go 1.27.5, clearing those plus the HTTP/1 server-crash advisory GO-2026-6859 (fixed in 1.27.4) and the six advisories GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 across `net/http`, `net/http/httputil`, `mime/multipart` and `encoding/json` (fixed in 1.27.5).
 
 ### Fixed
 - The Docker runner examples pinned `TAG=v0.2.0` (`-Tag v0.2.0` in PowerShell), which never matched an image: image tags carry no leading `v`, and no 0.2.0 image was ever published. They now pin `0.24.0`, and the install guide explains the difference from the binary installers' `v`-prefixed pins.
@@ -727,7 +732,8 @@ Completes the memory-enforcement work begun in 0.14.0. That release moved three 
 ### Added
 - CI/CD pipeline.
 
-[Unreleased]: https://github.com/titusai-io/nexwiki/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/titusai-io/nexwiki/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/titusai-io/nexwiki/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/titusai-io/nexwiki/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/titusai-io/nexwiki/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/titusai-io/nexwiki/compare/v0.21.0...v0.22.0
