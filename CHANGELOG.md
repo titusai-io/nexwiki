@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **9 new built-in US holiday and observance themes with dynamic Easter scheduling**: added `presidents-day`, `easter`, `earth-day`, `mothers-day`, `flag-day`, `fathers-day`, `juneteenth`, `constitution-day`, and `indigenous-peoples-day`, bringing the built-in catalog to 25 dual-mode themes (`default` plus 24 holiday and remembrance themes). `easter` uses dynamic Gregorian Easter scheduling (`dynamic: "easter"`, active `[Easter - 5 days, Easter + 2 days]`, shown as `Easter (movable)` in Theme Manager).
+- **Subtle traditional seasonal view motifs**: all 24 built-in holiday and remembrance themes render a quiet, softly colored traditional SVG tailpiece centered at the bottom of the Home, Article, and Search views, adapting to Light and Dark modes. Motifs are omitted in `default` and custom themes as well as in the Markdown Editor, 404 view, and print/PDF exports.
+
+### Changed
+- **Refined all 16 existing built-in dual-mode theme palettes**: reworked the Light and Dark palettes for `default` and the 15 original holiday/remembrance themes for traditional aesthetics and WCAG AA readability.
+- **Migrated remaining hardcoded view surfaces to active theme tokens**: replaced hardcoded color classes across the Article Reader, Search Results, 404 view, Backlinks panel, and dropdown menus with active theme tokens.
+
 ## [0.25.0] — 2026-12-11
 
 ### Changed

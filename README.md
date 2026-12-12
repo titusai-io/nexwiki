@@ -133,6 +133,7 @@ To run a stdio MCP server alongside your running web instance — or standalone,
 - **🔍 Bleve Full-Text Search Engine**: Embedded Bleve index with real-time indexing, boolean query expressions, term scoring, and highlighted matching snippets. ([User Guide](docs/user_guide.md))
 - **📡 Real-Time SSE Updates & Activity Drawer**: Single-connection Server-Sent Events push live document edits, glowing unread badges, and detailed audit history to the slide-in Activity Drawer. ([Editor & Activity Guide](docs/editor_activity_linter_guide.md))
 - **📊 Responsive 4K Reader & Mermaid Diagrams**: Viewport-scaling reading column for ultra-wide displays, native theme-aware Mermaid SVG diagram rendering, and clean PDF exports. ([Reader & Dashboard Guide](docs/reader_dashboard_guide.md))
+- **🎨 Dual-Mode Themes & Seasonal Scheduling**: 25 built-in Light and Dark themes (`default` plus 24 US holiday and remembrance observances with fixed annual and movable Easter scheduling), subtle traditional seasonal view motifs, and an interactive custom theme designer. ([Themes Guide](docs/theme_guide.md))
 - **📋 Rich Text Clipboard & Formatted Sharing**: One-click "Copy as Rich Text" in the Share & Export menu writes both HTML and plain text to the clipboard for formatted pasting directly into rich-text applications like Microsoft Teams, Outlook, Word, and Slack without raw markdown syntax. ([Rich Text Sharing Guide](docs/rich_text_sharing_guide.md))
 
 ---
