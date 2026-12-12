@@ -296,6 +296,18 @@ func cachingHints(method string) (ttlMs int, scope string, cacheable bool) {
 // MUST carry a resultType, servers SHOULD identify themselves in the result's `_meta`, and a
 // cacheable method's result MUST carry the caching hints cachingHints supplies for it.
 func (srv *Server) completeResult(method string, payload interface{}) map[string]interface{} {
+	// A tool that paused for more input answers with an InputRequiredResult instead of a completed
+	// result (MRTR, see mcp_mrtr.go). It is a result in its own right — resultType
+	// "input_required" — and it deliberately carries no caching hints: a paused call is not a
+	// repeatable read. The server identity still belongs in the result's _meta.
+	if ir, ok := payload.(*inputRequiredResult); ok {
+		return map[string]interface{}{
+			"resultType":    ir.ResultType,
+			"inputRequests": ir.InputRequests,
+			"_meta":         map[string]interface{}{metaServerInfo: srv.implementation()},
+		}
+	}
+
 	result := map[string]interface{}{}
 
 	// Merge the handler's own fields in, so callers keep returning plain maps/structs.
@@ -433,8 +445,11 @@ func (srv *Server) handleModernMethod(req *JSONRPCRequest, env paramsEnvelope) (
 
 	case "tools/call":
 		// The modern era carries clientInfo in _meta on every request, so attribution needs no
-		// handshake and no session — the identity is right here in the envelope.
-		return srv.executeToolCall(env.Raw, srv.resolveAgent(req, env))
+		// handshake and no session — the identity is right here in the envelope. The envelope also
+		// carries what tools/call may need beyond the arguments — the client's declared capabilities
+		// and any MRTR inputResponses — so the call goes through the MRTR-aware path, which hands a
+		// tool that needs more input a way to ask for it (see mcp_mrtr.go).
+		return srv.modernToolCall(req, env)
 
 	case "prompts/list":
 		return listPrompts(env.Cursor)

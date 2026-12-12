@@ -420,7 +420,10 @@ func (srv *Server) handleRequest(w io.Writer, req *JSONRPCRequest) int {
 		result, rpcErr = listTools(env.Cursor)
 
 	case "tools/call":
-		result, rpcErr = srv.executeToolCall(req.Params, srv.resolveAgent(req, env))
+		// Legacy clients have no declaration channel for MRTR, so the reserved context member is
+		// inert here: stripping it before the handlers run keeps a forged context from activating
+		// the MRTR path, mirroring what the modern path does for clients that declared nothing.
+		result, rpcErr = srv.executeToolCall(withoutMRTRContext(req.Params), srv.resolveAgent(req, env))
 
 	case "prompts/list":
 		result, rpcErr = listPrompts(env.Cursor)
