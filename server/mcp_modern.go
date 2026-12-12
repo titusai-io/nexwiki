@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -74,6 +75,34 @@ func parseParamsEnvelope(params json.RawMessage) paramsEnvelope {
 	}
 	_ = json.Unmarshal(params, &env)
 	return env
+}
+
+// clientExtensions returns the extensions the client advertised for this request, keyed by
+// extension id, with each settings object kept as raw JSON for the consuming handler to decode.
+// It is the accessor modern handlers use to consult per-request extension support (spec:
+// Extensions → Negotiation).
+//
+// Parsing is deliberately lenient, because extensions are opt-in: a client that omits the field,
+// or sends one this server cannot read, gets core behavior rather than an error. That covers a
+// missing clientCapabilities, a clientCapabilities that is not an object, a missing or non-object
+// extensions field, and an extensions value of null. Unknown extension ids are kept, never
+// rejected — a server cannot know every client's vocabulary, and an id this server does not
+// implement simply falls back to core behavior.
+func (env paramsEnvelope) clientExtensions() map[string]json.RawMessage {
+	if env.Meta == nil || len(env.Meta.ClientCapabilities) == 0 {
+		return nil
+	}
+	var capabilities struct {
+		Extensions json.RawMessage `json:"extensions"`
+	}
+	if json.Unmarshal(env.Meta.ClientCapabilities, &capabilities) != nil {
+		return nil
+	}
+	var extensions map[string]json.RawMessage
+	if err := json.Unmarshal(capabilities.Extensions, &extensions); err != nil {
+		return nil
+	}
+	return extensions
 }
 
 // isModernRequest reports whether a request opted into the per-request-metadata era.
@@ -322,6 +351,27 @@ func (srv *Server) implementation() map[string]interface{} {
 // change while the process runs, so claiming listChanged would promise a notification that can
 // never arrive.
 
+// extensionNexWikiOKF is NexWiki's vendor extension for its document format. Extension ids follow
+// the specification's `{vendor-prefix}/{extension-name}` convention, and a vendor prefix outside
+// io.modelcontextprotocol is a reversed domain the publisher owns — here, the project's own.
+const extensionNexWikiOKF = "io.github.titusai-io/nexwiki-okf"
+
+// serverExtensions is the registration point for extension support: one entry per extension
+// advertised in server/discover's capabilities.extensions, mapped to the settings object the
+// extension defines. Supporting another extension (io.modelcontextprotocol/tasks, for one) starts
+// by adding an entry here; nothing else in the advertisement path needs to change.
+//
+// The one entry NexWiki advertises asserts that every NexWiki document is an OKF v0.2 concept
+// document at rest — real YAML front matter — of one of the types Wiki, AI-Agent-Memory,
+// AI-Agent-Plan, AI-Agent-Skill, or Attested Computation (AGENTS.md, "Document types and system
+// tags"). The settings carry the version so a peer can tell which format it is talking to; it
+// tracks OKFVersion so the claim cannot drift from what the server writes. Extensions are opt-in
+// on both sides: a peer that does not know an id ignores it, and no NexWiki method requires an
+// extension, so a peer without one simply gets core behavior.
+var serverExtensions = map[string]interface{}{
+	extensionNexWikiOKF: map[string]interface{}{"okfVersion": OKFVersion},
+}
+
 // modernServerCapabilities is what server/discover reports.
 func modernServerCapabilities() map[string]interface{} {
 	return map[string]interface{}{
@@ -329,6 +379,10 @@ func modernServerCapabilities() map[string]interface{} {
 		"prompts":     map[string]interface{}{},
 		"completions": map[string]interface{}{},
 		"resources":   modernResourceCapability(),
+		// maps.Clone is shallow: the outer map is copied so a caller cannot add or remove
+		// entries through a result, while the settings objects inside stay shared with the
+		// registry — nothing here mutates them.
+		"extensions": maps.Clone(serverExtensions),
 	}
 }
 
