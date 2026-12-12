@@ -29,9 +29,9 @@ import (
 //     requires.
 //   - No notifications/tasks push. Polling is the specification's default, and the push path
 //     would need the subscriptions/listen machinery for no v1 consumer.
-//   - The legacy (initialize-based) era is untouched: tasks/* answers -32601 Method not found
-//     there, exactly as before the extension existed. Legacy clients never declare extensions,
-//     so nothing they can send changes behavior.
+//   - The retired initialize-based revisions are gone entirely: a tasks/* request carrying no
+//     era signal is answered -32602 like any other malformed request, and one naming a retired
+//     revision is answered -32022. Only a modern request can reach the extension.
 //
 // Durability: the registry is in-memory, so tasks die with the process and a restart makes
 // tasks/get answer not-found for every prior id. The specification permits this — servers "are

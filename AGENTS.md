@@ -27,12 +27,12 @@ NexWiki's MCP implementation is lightweight, robust, and supports two primary tr
 1. **Stdio (Standard Input/Output)**: Typically used for local server-agent processes. The agent runs the NexWiki binary or spins up the Docker container directly, piping JSON-RPC 2.0 messages via standard input/output.
 2. **Streamable HTTP**: A modern, networked connection over HTTP at `/api/mcp`, the official successor to the deprecated HTTP+SSE transport. POST carries every JSON-RPC message.
 
-### 🕰️ Dual-Era Protocol Support
-The MCP specification changed shape in revision **`2026-07-28`**: no `initialize` handshake, no sessions, protocol version and client capabilities carried in `_meta` on every request, and results wrapped with a `resultType`. NexWiki serves **both that revision and the older initialize-based revisions on the same endpoint**, choosing per request — a request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion` is modern, anything else is legacy. Both eras share the same tools and prompts.
+### 🕰️ Protocol Revisions: 2026-07-28 Only
+The MCP specification changed shape in revision **`2026-07-28`**: no `initialize` handshake, no sessions, protocol version and client capabilities carried in `_meta` on every request, and results wrapped with a `resultType`. NexWiki serves **that revision only** — the initialize-based revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`) are retired. A request naming a retired revision, or calling `initialize`, is rejected with `-32022` listing the revision this server implements; a request carrying no era signal is answered `-32602` as malformed; `GET`/`DELETE` on `/api/mcp` answer `405`.
 
-Modern-era specifics (required `_meta` fields, the `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` header contract, `server/discover`, the mandatory `ttlMs` / `cacheScope` caching hints, and the `-32020` / `-32022` error codes) are documented in [docs/mcp_server.md](./docs/mcp_server.md#-protocol-revisions-nexwiki-is-dual-era).
+The protocol specifics (required `_meta` fields, the `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` header contract, `server/discover`, the mandatory `ttlMs` / `cacheScope` caching hints, and the error codes) are documented in [docs/mcp_server.md](./docs/mcp_server.md#-protocol-revisions-2026-07-28-only).
 
-**Capabilities are declared per era**, because the same word promises a different method in each: `resources.subscribe` means `subscriptions/listen` in the modern revision and the `resources/subscribe` RPC in the older ones, so only modern clients are told about it. Both eras serve cursor **pagination** on the four list methods and **`completion/complete`** for prompt arguments and article slugs; `ping` answers only in the legacy era, having been removed by the 2026-07-28 revision.
+**Extensions are opt-in per request**, declared in the request's `clientCapabilities`: NexWiki advertises its vendor OKF extension (`io.github.titusai-io/nexwiki-okf`) and the `io.modelcontextprotocol/tasks` extension, under which `wiki_health` can run in the background. **MRTR** turns guarded refusals — a link-guarded delete, a version conflict — into structured `input_required` forms for clients that declare elicitation support; everyone else gets the plain refusal, byte for byte. The surface also serves cursor **pagination** on the four list methods and **`completion/complete`** for prompt arguments and article slugs; `ping` was removed by the revision.
 
 ```mermaid
 graph TD
@@ -90,7 +90,11 @@ Agents can also enumerate tools at runtime with the standard `tools/list` MCP me
 ```bash
 curl -X POST http://localhost:5808/api/mcp \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","method":"tools/list","params":{},"id":1}'
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","method":"tools/list","id":1,"params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 ### Document types and system tags
@@ -183,7 +187,7 @@ Restart Claude Desktop, and you will see the **hammer icon 🔨** in the chat wi
 ---
 
 ### 2. Cursor IDE (Streamable HTTP Connection – Preferred)
-NexWiki implements the modern **Streamable HTTP** transport at `/api/mcp`, serving both the `2026-07-28` revision and the older initialize-based revisions.
+NexWiki implements the **Streamable HTTP** transport at `/api/mcp`, serving the `2026-07-28` revision.
 
 1. Open **Cursor Settings** (Gear icon in top right).
 2. Go to **Features** → **MCP**.
@@ -204,50 +208,57 @@ Cursor will establish a stream connection and immediately list all seven NexWiki
 
 If you are building your own AI agent workflows (using Python, Node.js/TypeScript, or Go), you can interface with NexWiki using standard MCP SDKs.
 
-### Example in Python (using `mcp` SDK)
-```python
-import asyncio
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+### Example in Python (raw JSON-RPC over stdio)
 
-# Define the server parameters.
+SDK releases that predate the `2026-07-28` revision speak the retired `initialize` handshake and are rejected with `-32022` — use an SDK release that implements the revision, or speak the protocol directly. On stdio there are no mirrored headers: the era signal travels in `_meta` on every message.
+
+```python
+import json, subprocess
+
 # -mcp-only is required: it detects the container's running web server and
 # proxies MCP traffic to it. Without it, this subprocess starts as a second web
 # server, waits 15 seconds for the search index lock on /app/data, and exits.
-server_params = StdioServerParameters(
-    command="docker",
-    args=["exec", "-i", "personal-wiki", "/app/nexwiki", "-mcp-only", "-data", "/app/data"]
+proc = subprocess.Popen(
+    ["docker", "exec", "-i", "personal-wiki", "/app/nexwiki", "-mcp-only", "-data", "/app/data"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
 )
 
-async def query_wiki():
-    async with stdio_client(server_params) as (read_stream, write_stream):
-        async with ClientSession(read_stream, write_stream) as session:
-            # Initialize connection
-            await session.initialize()
-            
-            # List available tools
-            tools = await session.list_tools()
-            print("Exposed Tools:", [t.name for t in tools.tools])
-            
-            # Execute a full-text search
-            result = await session.call_tool("search_wiki", arguments={"query": "Docker"})
-            print("\nSearch Results:\n", result.content[0].text)
+def call(method, params, rid):
+    body = {"jsonrpc": "2.0", "id": rid, "method": method, "params": {
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        },
+        **params,
+    }}
+    proc.stdin.write(json.dumps(body) + "\n")
+    proc.stdin.flush()
+    return json.loads(proc.stdout.readline())
 
-asyncio.run(query_wiki())
+print("Exposed Tools:", [t["name"] for t in call("tools/list", {}, 1)["result"]["tools"]])
+res = call("tools/call", {"name": "search_wiki", "arguments": {"query": "Docker"}}, 2)
+print("\nSearch Results:\n", res["result"]["content"][0]["text"])
 ```
 
 ### Direct HTTP Request (Minimal JSON-RPC POST)
-If you don't want to use an MCP SDK and prefer standard HTTP requests, you can interact with the server's Streamable HTTP endpoint. For execution, issue standard HTTP `POST` requests to `/api/mcp`:
+If you don't want to use an MCP SDK and prefer standard HTTP requests, you can interact with the server's Streamable HTTP endpoint. Every request carries the era signal in `_meta` and mirrors it into the required headers — `Mcp-Name` for `tools/call`, `prompts/get`, and `resources/read`:
 
 ```bash
 curl -X POST http://localhost:5808/api/mcp \
   -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/call" \
+  -H "Mcp-Name: search_wiki" \
   -d '{
     "jsonrpc": "2.0",
     "method": "tools/call",
     "params": {
       "name": "search_wiki",
-      "arguments": { "type": "plans" }
+      "arguments": { "type": "plans" },
+      "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+      }
     },
     "id": 1
   }'

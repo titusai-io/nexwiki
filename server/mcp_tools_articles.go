@@ -2055,8 +2055,8 @@ func (srv *Server) toolDeleteArticle(args json.RawMessage) (interface{}, *JSONRP
 		// Modern era, elicitation-capable client: ask instead of refusing. The refusal text is
 		// the decline answer verbatim, and an accepted break_links: true is exactly the argument
 		// the retry would otherwise have carried — so the exchange changes shape, never what the
-		// client is able to do. Without a context (the legacy era, or a client that declared no
-		// elicitation support) the refusal below is the whole behavior, as it always was.
+		// client is able to do. Without a context (a client that declared no elicitation support)
+		// the refusal below is the whole behavior, as it always was.
 		if mrtr := mrtrContextFromArgs(args); mrtr != nil {
 			answer, rpcErr := resolveElicitation(mrtr, mrtrKeyConfirmBreakLinks)
 			if rpcErr != nil {

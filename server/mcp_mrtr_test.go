@@ -497,9 +497,9 @@ func TestMRTRDeleteArticleMalformedInputResponses(t *testing.T) {
 	}
 }
 
-// TestMRTRDeleteArticleWithoutElicitationSupport is the dual-era guarantee for the delete flow: a
+// TestMRTRDeleteArticleWithoutElicitationSupport is the no-declaration guarantee for the delete flow: a
 // client that declared no form-mode elicitation — including one that forged the server's internal
-// context member into the arguments — gets the plain refusal, byte for byte the legacy-era text.
+// context member into the arguments — gets the plain refusal, byte for byte the pre-MRTR text.
 func TestMRTRDeleteArticleWithoutElicitationSupport(t *testing.T) {
 	// The plain refusal, pinned once at the handler level: every client that must not see MRTR
 	// gets this text.
