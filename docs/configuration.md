@@ -30,8 +30,8 @@ will name the wiki `"Primary Knowledge Base"`.
 | **HTTP Port** | `-port` | — | `5808` | TCP port on which the web server and HTTP endpoints listen. |
 | **Data Directory** | `-data` | — | OS-aware default (see below) | Absolute or relative filesystem path where markdown articles, uploaded media assets, Bleve search index, and activity logs are stored. Inside Docker containers, this is overridden to `/app/data` via `ENTRYPOINT`. |
 | **Wiki Name / Title** | `-name` | `NEXWIKI_NAME` | `NexWiki` | Custom display title shown in the web navigation bar, page headings, and HTML `<title>` tags. |
-| **Default Theme** | `-theme` | `NEXWIKI_THEME` | `default` | Initial active color palette theme. Can be an embedded theme (`default`, `midnight`, `forest`, `lavender`, `nordic`, `sepia`, etc.) or a custom theme created in the UI. |
-| **Seasonal Themes** | `-theme-scheduling` | `NEXWIKI_THEME_SCHEDULING` | `false` | When enabled (`true` or `1`), automatically switches themes according to annual date windows (Independence Day, Halloween, Christmas, New Year). |
+| **Default Theme** | `-theme` | `NEXWIKI_THEME` | `default` | Initial active color palette theme. Can be any of the 25 built-in themes (such as `default`, `valentine-day`, `easter`, `halloween`, `thanksgiving`, `christmas`; see the [Theme Guide](./theme_guide.md)) or a custom theme created in the UI. |
+| **Seasonal Themes** | `-theme-scheduling` | `NEXWIKI_THEME_SCHEDULING` | `false` | When enabled (`-theme-scheduling` or `NEXWIKI_THEME_SCHEDULING="true"`), automatically switches themes according to annual date windows and movable holidays (such as Easter, Independence Day, Halloween, Thanksgiving, Christmas, and New Year's; see the [Theme Guide](./theme_guide.md)). |
 | **Stdio MCP-Only Mode** | `-mcp-only` | `NEXWIKI_MCP_ONLY` | `false` | Run as a pure stdio Model Context Protocol (MCP) server, completely skipping the HTTP network bind. Used when spawning a stdio subprocess (e.g., Claude Desktop) alongside an already-running web server. If an existing web server is detected on the configured port, the MCP process proxies requests directly to it to avoid index file locks. |
 | **Launch in Browser** | `-launch-in-browser` | `NEXWIKI_LAUNCH_BROWSER` | `false` | Automatically opens the wiki URL in the system's default web browser once the server successfully starts (ignored when `-mcp-only` is active). |
 | **Network Bind Host** | `-bind` | `NEXWIKI_BIND` | `127.0.0.1` (native) / `0.0.0.0` (Docker) | Network interface to bind. Defaults to `127.0.0.1` for local desktop security. Inside containers, defaults to `0.0.0.0` to permit container port publishing. Set to `0.0.0.0` (or `::` for IPv6) to listen on all interfaces, or a specific address such as a LAN IP or `::1`. An `-mcp-only` process uses this host to locate a web server bound to a specific address. |
@@ -167,7 +167,7 @@ When running containerized behind Caddy or Nginx with a custom domain and plan r
 ```env
 # /etc/nexwiki/nexwiki.env
 NEXWIKI_NAME=Engineering Knowledge Base
-NEXWIKI_THEME=nordic
+NEXWIKI_THEME=default
 NEXWIKI_ALLOWED_ORIGINS=https://wiki.mycorp.internal
 NEXWIKI_PLAN_ARCHIVE_AFTER_DAYS=60
 NEXWIKI_PLAN_DELETE_AFTER_DAYS=180
