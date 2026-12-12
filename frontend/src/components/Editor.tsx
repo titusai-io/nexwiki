@@ -292,18 +292,18 @@ export const Editor: React.FC<EditorProps> = ({
   const liveSlug = Slugify(title);
 
   return (
-    <div className="flex-1 h-screen flex flex-col bg-slate-50 dark:bg-slate-950/40 min-w-0">
+    <div className="flex-1 h-screen flex flex-col bg-themeBgPrimary min-w-0">
       <form onSubmit={handleSave} className="flex-1 flex flex-col h-full overflow-hidden">
         
         {/* Editor Top Control Bar */}
-        <div className="p-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md flex items-center justify-between gap-4 select-none relative z-30">
+        <div className="p-4 border-b border-themeBorder bg-themeBgSecondary/80 backdrop-blur-md flex items-center justify-between gap-4 select-none relative z-30">
           <div className="flex-1">
             <input
               type="text"
               placeholder="Article Title..."
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full text-xl font-bold bg-transparent border-none outline-hidden text-slate-950 dark:text-white placeholder:text-slate-400"
+              className="w-full text-xl font-bold bg-transparent border-none outline-hidden text-themeTextPrimary placeholder:text-themeTextMuted"
               required
               disabled={isSaving}
             />
@@ -313,7 +313,7 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="One-line description (shown in indexes)..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="flex-1 text-xs bg-transparent border-none outline-hidden text-slate-600 dark:text-slate-300 placeholder:text-slate-400/70"
+                className="flex-1 text-xs bg-transparent border-none outline-hidden text-themeTextSecondary placeholder:text-themeTextMuted/70"
                 disabled={isSaving}
               />
               <input
@@ -321,7 +321,7 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="Source (where the knowledge came from)..."
                 value={source}
                 onChange={(e) => setSource(e.target.value)}
-                className="flex-1 text-xs bg-transparent border-none outline-hidden text-slate-600 dark:text-slate-300 placeholder:text-slate-400/70"
+                className="flex-1 text-xs bg-transparent border-none outline-hidden text-themeTextSecondary placeholder:text-themeTextMuted/70"
                 disabled={isSaving}
               />
               <input
@@ -329,7 +329,7 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="Resource (canonical URI of the concept)..."
                 value={resource}
                 onChange={(e) => setResource(e.target.value)}
-                className="flex-1 text-xs bg-transparent border-none outline-hidden text-slate-600 dark:text-slate-300 placeholder:text-slate-400/70"
+                className="flex-1 text-xs bg-transparent border-none outline-hidden text-themeTextSecondary placeholder:text-themeTextMuted/70"
                 disabled={isSaving}
               />
               <input
@@ -337,17 +337,17 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="Stale after (YYYY-MM-DD)..."
                 value={staleAfter}
                 onChange={(e) => setStaleAfter(e.target.value)}
-                className="w-44 text-xs bg-transparent border-none outline-hidden text-slate-600 dark:text-slate-300 placeholder:text-slate-400/70"
+                className="w-44 text-xs bg-transparent border-none outline-hidden text-themeTextSecondary placeholder:text-themeTextMuted/70"
                 disabled={isSaving}
                 title="Freshness expiration date (YYYY-MM-DD)"
               />
             </div>
             {title.trim() && (
-              <div className="flex flex-col gap-1 mt-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+              <div className="flex flex-col gap-1 mt-1 text-[10px] font-semibold text-themeTextMuted">
                 <div className="flex items-center gap-1.5">
-                  <Sparkles size={10} className="text-indigo-400 dark:text-emerald-400 animate-pulse-subtle" />
+                  <Sparkles size={10} className="text-themeAccent animate-pulse-subtle" />
                   <span>Clean Slug Routing:</span>
-                  <span className="font-mono bg-slate-100 dark:bg-slate-900 px-1 rounded text-indigo-500 dark:text-indigo-400">
+                  <span className="font-mono bg-themeAccentBg px-1 rounded text-themeAccent">
                     /articles/{liveSlug || '...'}
                   </span>
                   {slug && slug !== liveSlug && (
@@ -360,27 +360,27 @@ export const Editor: React.FC<EditorProps> = ({
                 {/* Visual Tag Manager */}
                 <div className="flex flex-wrap items-center gap-1.5 mt-2 select-none">
                   {isSkill && (
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-indigo-650 dark:text-indigo-400 bg-indigo-500/10 dark:bg-indigo-950/20 border border-indigo-550/25 dark:border-indigo-900/50 px-2.5 py-0.5 rounded-full mr-2">
-                      <Wrench size={10} className="animate-pulse text-indigo-500" />
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-themeAccent bg-themeAccentBg border border-themeAccent/30 px-2.5 py-0.5 rounded-full mr-2">
+                      <Wrench size={10} className="animate-pulse text-themeAccent" />
                       <span>Custom AI Skill Mode{version ? ` (V${version})` : ''}</span>
                     </div>
                   )}
                   {isPlan && (
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-950/20 border border-emerald-550/25 dark:border-emerald-900/50 px-2.5 py-0.5 rounded-full mr-2">
-                      <ClipboardList size={10} className="animate-pulse text-emerald-505" />
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-themeAccentSecondary bg-themeAccentBg border border-themeAccentSecondary/30 px-2.5 py-0.5 rounded-full mr-2">
+                      <ClipboardList size={10} className="animate-pulse text-themeAccentSecondary" />
                       <span>Collaborative AI Plan Mode{version ? ` (V${version})` : ''}</span>
                     </div>
                   )}
                   {!isSkill && !isPlan && (
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-650 dark:text-slate-400 bg-slate-500/10 dark:bg-slate-950/20 border border-slate-550/25 dark:border-slate-900/50 px-2.5 py-0.5 rounded-full mr-2">
-                      <BookOpen size={10} className="text-slate-400" />
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-themeTextSecondary bg-themeBgPrimary border border-themeBorder px-2.5 py-0.5 rounded-full mr-2">
+                      <BookOpen size={10} className="text-themeTextMuted" />
                       <span>Wiki Article Mode{version ? ` (V${version})` : ''}</span>
                     </div>
                   )}
 
                   {statusOptions && (
                     <>
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mr-1">
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-themeTextMuted uppercase tracking-widest mr-1">
                         Status:
                       </span>
                       <select
@@ -400,7 +400,7 @@ export const Editor: React.FC<EditorProps> = ({
 
                   {memoryKindOptions && (
                     <>
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mr-1">
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-themeTextMuted uppercase tracking-widest mr-1">
                         Kind:
                       </span>
                       <select
@@ -420,7 +420,7 @@ export const Editor: React.FC<EditorProps> = ({
                     </>
                   )}
 
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mr-1">
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-themeTextMuted uppercase tracking-widest mr-1">
                     <Tag size={9} />
                     Tags:
                   </span>
@@ -432,8 +432,8 @@ export const Editor: React.FC<EditorProps> = ({
                         key={tag}
                         className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium shadow-xs transition-all border ${
                           isLockedScopeTag
-                            ? 'bg-indigo-500/10 dark:bg-emerald-400/10 border-indigo-500/30 dark:border-emerald-400/30 text-indigo-650 dark:text-emerald-400'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                            ? 'bg-themeAccentBg border-themeAccent/30 text-themeAccent'
+                            : 'bg-themeBgSecondary border-themeBorder text-themeTextSecondary'
                         }`}
                       >
                         {tag}
@@ -441,7 +441,7 @@ export const Editor: React.FC<EditorProps> = ({
                           <button
                             type="button"
                             onClick={() => removeTag(tag)}
-                            className="text-slate-400 hover:text-rose-500 transition-colors ml-0.5 cursor-pointer font-bold"
+                            className="text-themeTextMuted hover:text-rose-500 transition-colors ml-0.5 cursor-pointer font-bold"
                           >
                             &times;
                           </button>
@@ -456,20 +456,20 @@ export const Editor: React.FC<EditorProps> = ({
                       value={tagInput}
                       onChange={(e) => handleTagInputChange(e.target.value)}
                       onKeyDown={handleTagKeyDown}
-                      className="text-[10px] py-0.5 px-2 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 outline-hidden w-20 focus:w-28 focus:ring-1 focus:ring-indigo-500 transition-all font-medium"
+                      className="text-[10px] py-0.5 px-2 rounded-full border border-themeBorder bg-themeBgPrimary text-themeTextPrimary placeholder:text-themeTextMuted outline-hidden w-20 focus:w-28 focus:ring-1 focus:ring-themeAccent transition-all font-medium"
                     />
 
                     {/* Auto-complete Tag Suggestions Dropdown */}
                     {tagSuggestions.length > 0 && (
-                      <div className="absolute left-0 top-full mt-1 z-[99] bg-white dark:bg-slate-900 backdrop-blur-lg border border-slate-200 dark:border-slate-800 shadow-xl rounded-lg max-h-36 overflow-y-auto min-w-[120px] py-1 select-none font-sans text-[10px]">
+                      <div className="absolute left-0 top-full mt-1 z-[99] bg-themeBgSecondary backdrop-blur-lg border border-themeBorder shadow-xl rounded-lg max-h-36 overflow-y-auto min-w-[120px] py-1 select-none font-sans text-[10px]">
                         {tagSuggestions.map((suggestion, idx) => (
                           <div
                             key={suggestion}
                             onClick={() => selectTagSuggestion(suggestion)}
                             className={`px-3 py-1.5 cursor-pointer font-medium transition-colors ${
                               idx === focusedIndex
-                                ? 'bg-indigo-500 text-white'
-                                : 'hover:bg-indigo-500 hover:text-white dark:hover:bg-themeAccent/85 text-slate-700 dark:text-slate-300'
+                                ? 'bg-themeAccent text-white'
+                                : 'hover:bg-themeAccentBg hover:text-themeAccent text-themeTextSecondary'
                             }`}
                           >
                             {suggestion}
@@ -490,14 +490,14 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="What did you change? (e.g. Fixed typo)"
                 value={editSummary}
                 onChange={(e) => setEditSummary(e.target.value)}
-                className="py-1.5 px-3.5 rounded-xl border border-slate-200/60 dark:border-slate-800/60 text-xs bg-slate-50 dark:bg-slate-900 outline-hidden text-slate-800 dark:text-slate-200 w-56 focus:ring-1 focus:ring-indigo-500 font-medium transition-all"
+                className="py-1.5 px-3.5 rounded-xl border border-themeBorder text-xs bg-themeBgPrimary outline-hidden text-themeTextPrimary placeholder:text-themeTextMuted w-56 focus:ring-1 focus:ring-themeAccent font-medium transition-all"
                 disabled={isSaving}
               />
             )}
             <button
               type="button"
               onClick={onCancel}
-              className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-slate-200/60 dark:border-slate-800/60 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold text-sm active:scale-95 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-themeBorder text-themeTextSecondary bg-themeBgSecondary hover:bg-themeBgPrimary hover:text-themeTextPrimary font-semibold text-sm active:scale-95 transition-all cursor-pointer"
               disabled={isSaving}
             >
               <X size={14} />
@@ -505,7 +505,7 @@ export const Editor: React.FC<EditorProps> = ({
             </button>
             <button
               type="submit"
-              className="flex items-center gap-1.5 py-2 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white font-semibold text-sm shadow-md shadow-indigo-100 dark:shadow-none transition-all cursor-pointer"
+              className="flex items-center gap-1.5 py-2 px-4 rounded-xl bg-themeAccent hover:bg-themeAccentHover active:scale-95 text-white font-semibold text-sm shadow-md transition-all cursor-pointer"
               disabled={isSaving}
             >
               <Save size={14} className={isSaving ? 'animate-spin' : ''} />
@@ -515,13 +515,13 @@ export const Editor: React.FC<EditorProps> = ({
         </div>
 
         {/* Markdown Action Toolbar */}
-        <div className="px-4 py-2 border-b border-slate-200/50 dark:border-slate-800/40 bg-slate-50 dark:bg-slate-900/30 flex items-center justify-between select-none">
+        <div className="px-4 py-2 border-b border-themeBorder bg-themeBgPrimary/80 flex items-center justify-between select-none">
           {/* Format Controls */}
           <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => insertMarkdown('# ', '', 'Header 1')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Header 1"
             >
               <Heading1 size={15} />
@@ -529,7 +529,7 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => insertMarkdown('## ', '', 'Header 2')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Header 2"
             >
               <Heading2 size={15} />
@@ -537,18 +537,18 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => insertMarkdown('### ', '', 'Header 3')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Header 3"
             >
               <Heading3 size={15} />
             </button>
 
-            <div className="w-[1px] h-4 bg-slate-300 dark:bg-slate-800 mx-2"></div>
+            <div className="w-[1px] h-4 bg-themeBorder mx-2"></div>
 
             <button
               type="button"
               onClick={() => insertMarkdown('**', '**', 'bold text')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Bold"
             >
               <Bold size={15} />
@@ -556,7 +556,7 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => insertMarkdown('*', '*', 'italic text')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Italic"
             >
               <Italic size={15} />
@@ -564,18 +564,18 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => insertMarkdown('`', '`', 'code')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Inline Code"
             >
               <Code size={15} />
             </button>
 
-            <div className="w-[1px] h-4 bg-slate-300 dark:bg-slate-800 mx-2"></div>
+            <div className="w-[1px] h-4 bg-themeBorder mx-2"></div>
 
             <button
               type="button"
               onClick={() => insertMarkdown('[', '](https://url)', 'Link Text')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Standard URL Link"
             >
               <Link size={15} />
@@ -583,7 +583,7 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => insertMarkdown('[[', ']]', 'Wiki Link')}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors cursor-pointer"
               title="Internal Wiki Link"
             >
               <Link2 size={15} />
@@ -591,11 +591,11 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer font-semibold text-[10px]"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors flex items-center gap-1.5 cursor-pointer font-semibold text-[10px]"
               title="Upload and Embed Image"
               disabled={isUploading}
             >
-              <ImageIcon size={15} className={isUploading ? 'animate-bounce text-indigo-500' : ''} />
+              <ImageIcon size={15} className={isUploading ? 'animate-bounce text-themeAccent' : ''} />
               <span className="text-[10px] font-semibold">{isUploading ? 'Uploading...' : ''}</span>
             </button>
             <input
@@ -606,13 +606,13 @@ export const Editor: React.FC<EditorProps> = ({
               className="hidden"
             />
 
-            <div className="w-[1px] h-4 bg-slate-300 dark:bg-slate-800 mx-2"></div>
+            <div className="w-[1px] h-4 bg-themeBorder mx-2"></div>
 
             {/* Quick Reference Button */}
             <button
               type="button"
               onClick={() => setSyntaxModalOpen(true)}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors flex items-center gap-1 cursor-pointer"
               title="Markdown Syntax Cheatsheet (Ctrl+/)"
             >
               <Info size={15} />
@@ -622,7 +622,7 @@ export const Editor: React.FC<EditorProps> = ({
             <button
               type="button"
               onClick={handleCopyMarkdown}
-              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+              className="p-2 rounded-lg text-themeTextMuted hover:bg-themeBgSecondary hover:text-themeTextPrimary transition-colors flex items-center gap-1 cursor-pointer"
               title="Copy Raw Markdown Content"
             >
               {copiedMarkdown ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
@@ -638,21 +638,21 @@ export const Editor: React.FC<EditorProps> = ({
               >
                 <AlertCircle size={12} className={errorCount > 0 ? "animate-pulse text-rose-500" : "text-amber-500"} />
                 <span>{errorCount} E</span>
-                <span className="text-slate-400">|</span>
+                <span className="text-themeTextMuted">|</span>
                 <span>{warningCount} W</span>
               </button>
             )}
           </div>
 
           {/* Toggle Screen Layout */}
-          <div className="flex items-center gap-0.5 rounded-xl bg-slate-200/50 dark:bg-slate-950 p-1">
+          <div className="flex items-center gap-0.5 rounded-xl bg-themeBgPrimary border border-themeBorder/60 p-1">
             <button
               type="button"
               onClick={() => setViewMode('edit')}
               className={`p-1.5 rounded-lg flex items-center gap-1 text-[10px] font-bold transition-all cursor-pointer ${
                 viewMode === 'edit'
-                  ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+                  ? 'bg-themeBgSecondary text-themeTextPrimary shadow-xs'
+                  : 'text-themeTextMuted hover:text-themeTextPrimary'
               }`}
             >
               <Edit3 size={12} />
@@ -663,8 +663,8 @@ export const Editor: React.FC<EditorProps> = ({
               onClick={() => setViewMode('split')}
               className={`p-1.5 rounded-lg flex items-center gap-1 text-[10px] font-bold transition-all cursor-pointer ${
                 viewMode === 'split'
-                  ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+                  ? 'bg-themeBgSecondary text-themeTextPrimary shadow-xs'
+                  : 'text-themeTextMuted hover:text-themeTextPrimary'
               }`}
             >
               <Columns size={12} />
@@ -675,8 +675,8 @@ export const Editor: React.FC<EditorProps> = ({
               onClick={() => setViewMode('preview')}
               className={`p-1.5 rounded-lg flex items-center gap-1 text-[10px] font-bold transition-all cursor-pointer ${
                 viewMode === 'preview'
-                  ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+                  ? 'bg-themeBgSecondary text-themeTextPrimary shadow-xs'
+                  : 'text-themeTextMuted hover:text-themeTextPrimary'
               }`}
             >
               <Eye size={12} />
@@ -707,7 +707,7 @@ export const Editor: React.FC<EditorProps> = ({
               onDragOver={handleDragOver}
               onContextMenu={handleContextMenu}
               style={{ width: viewMode === 'split' ? `${splitPercentage}%` : undefined }}
-              className={`${viewMode === 'split' ? 'flex-shrink-0' : 'flex-1'} h-full overflow-hidden bg-white dark:bg-slate-900 flex flex-col font-mono text-slate-800 dark:text-slate-200 min-w-0`}
+              className={`${viewMode === 'split' ? 'flex-shrink-0' : 'flex-1'} h-full overflow-hidden bg-themeBgSecondary flex flex-col font-mono text-themeTextPrimary min-w-0`}
             >
               <CodeMirror
                 ref={editorRef}
@@ -738,8 +738,8 @@ export const Editor: React.FC<EditorProps> = ({
                 placeholder="Write your markdown here... Drag & Drop images directly into this pane!"
                 editable={!isSaving}
               />
-              <div className="px-4 py-1.5 border-t border-slate-200/50 dark:border-slate-800/40 bg-slate-50 dark:bg-slate-900/30 text-[10px] text-slate-400 dark:text-slate-500 font-sans flex items-center justify-between select-none">
-                <span>Press <span className="font-mono bg-slate-200 dark:bg-slate-800 px-1 py-0.2 rounded font-bold">Ctrl+/</span> for markdown reference</span>
+              <div className="px-4 py-1.5 border-t border-themeBorder bg-themeBgPrimary/80 text-[10px] text-themeTextMuted font-sans flex items-center justify-between select-none">
+                <span>Press <span className="font-mono bg-themeBgSecondary border border-themeBorder/70 text-themeTextSecondary px-1 py-0.2 rounded font-bold">Ctrl+/</span> for markdown reference</span>
                 <span>{content.length} characters</span>
               </div>
             </div>
@@ -749,7 +749,7 @@ export const Editor: React.FC<EditorProps> = ({
           {viewMode === 'split' && (
             <div 
               onMouseDown={startResizing}
-              className="w-1.5 h-full cursor-col-resize bg-slate-200 dark:bg-slate-800 hover:bg-themeAccent/50 active:bg-themeAccent/80 transition-colors flex-shrink-0 z-10"
+              className="w-1.5 h-full cursor-col-resize bg-themeBorder hover:bg-themeAccent/50 active:bg-themeAccent/80 transition-colors flex-shrink-0 z-10"
               title="Drag to resize pane width"
             />
           )}
@@ -758,11 +758,11 @@ export const Editor: React.FC<EditorProps> = ({
           {(viewMode === 'preview' || viewMode === 'split') && (
             <div 
               style={{ width: viewMode === 'split' ? `${100 - splitPercentage}%` : undefined }}
-              className={`${viewMode === 'split' ? 'flex-shrink-0' : 'flex-1'} h-full overflow-y-auto bg-slate-50 dark:bg-slate-950/20 p-8 min-w-0`}
+              className={`${viewMode === 'split' ? 'flex-shrink-0' : 'flex-1'} h-full overflow-y-auto bg-themeBgPrimary p-8 min-w-0`}
             >
-              <div className="max-w-2xl mx-auto py-2 bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/60 p-8 shadow-xs rounded-2xl min-h-full">
+              <div className="max-w-2xl mx-auto py-2 bg-themeBgSecondary border border-themeBorder p-8 shadow-xs rounded-2xl min-h-full">
                 {title.trim() && (
-                  <h1 className="text-4xl font-extrabold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-3 mb-6 tracking-tight">
+                  <h1 className="text-4xl font-extrabold text-themeTextPrimary border-b border-themeBorder pb-3 mb-6 tracking-tight">
                     {title}
                   </h1>
                 )}
@@ -773,7 +773,7 @@ export const Editor: React.FC<EditorProps> = ({
                     articles={articles}
                   />
                 ) : (
-                  <div className="text-slate-400 italic text-sm">
+                  <div className="text-themeTextMuted italic text-sm">
                     Live visual preview of your article will render here as you type...
                   </div>
                 )}
@@ -801,7 +801,7 @@ export const Editor: React.FC<EditorProps> = ({
       {contextMenu && (
         <div
           style={{ top: contextMenu.y, left: contextMenu.x }}
-          className="fixed z-50 rounded-xl glass-panel bg-white/95 dark:bg-slate-900/95 border border-slate-200/50 dark:border-slate-800/50 shadow-xl p-1.5 min-w-[185px] select-none text-xs animate-fade-in"
+          className="fixed z-50 rounded-xl glass-panel bg-themeBgSecondary/95 border border-themeBorder shadow-xl p-1.5 min-w-[185px] select-none text-xs animate-fade-in"
         >
           {/* Only a `fix` is offered as an applicable action — it is replacement text for the
               diagnostic's range. A `hint` is prose and is shown below instead: inserting it would
@@ -821,13 +821,13 @@ export const Editor: React.FC<EditorProps> = ({
                 }
                 setContextMenu(null);
               }}
-              className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-600 dark:text-indigo-400 cursor-pointer"
+              className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-themeAccentBg text-themeAccent cursor-pointer"
             >
               Fix: {contextMenu.diagnostic.fix}
             </button>
           )}
           {contextMenu.diagnostic.hint && (
-            <p className="px-3 py-2 text-slate-500 dark:text-slate-400 max-w-[240px] cursor-default">
+            <p className="px-3 py-2 text-themeTextMuted max-w-[240px] cursor-default">
               {contextMenu.diagnostic.hint}
             </p>
           )}
@@ -836,14 +836,14 @@ export const Editor: React.FC<EditorProps> = ({
               setLintModalOpen(true);
               setContextMenu(null);
             }}
-            className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-350 cursor-pointer"
+            className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-themeAccentBg text-themeTextSecondary hover:text-themeTextPrimary cursor-pointer"
           >
             Show in Error Panel
           </button>
-          <div className="h-[1px] bg-slate-200/50 dark:bg-slate-800/50 my-1"></div>
+          <div className="h-[1px] bg-themeBorder/60 my-1"></div>
           <button
             onClick={() => setContextMenu(null)}
-            className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 text-rose-500 hover:text-rose-600 cursor-pointer"
+            className="w-full text-left px-3 py-2 rounded-lg font-semibold hover:bg-themeAccentBg text-rose-500 hover:text-rose-600 cursor-pointer"
           >
             Close Menu
           </button>

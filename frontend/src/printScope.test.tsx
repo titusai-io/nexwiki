@@ -7,6 +7,7 @@ import indexCss from './index.css?raw';
 import { render } from '@testing-library/react';
 import { ActivityLogDrawer } from './components/ActivityLogDrawer';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { ThemeOrnament } from './components/ThemeOrnament';
 import { withSSEContext } from './test-helpers';
 
 // "Export as PDF" is window.print(), so what lands in the PDF is decided entirely by the
@@ -91,5 +92,15 @@ describe('overlays the print rule has to catch', () => {
       />
     );
     expect(container.querySelector('.fixed')).not.toBeNull();
+  });
+
+  it('the theme ornament carries .no-print so @media print hides it', () => {
+    const { container } = render(<ThemeOrnament themeName="christmas" darkMode={false} />);
+    const ornament = container.querySelector('[data-testid="theme-ornament"]');
+    expect(ornament).not.toBeNull();
+    expect(ornament!.classList.contains('no-print')).toBe(true);
+
+    const rules = stripComments(printBlock());
+    expect(rules).toMatch(/\.no-print[\s\S]*?display:\s*none\s*!important/);
   });
 });

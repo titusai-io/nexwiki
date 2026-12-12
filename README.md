@@ -125,7 +125,7 @@ To run a stdio MCP server alongside your running web instance — or standalone,
 ## ✨ Key Features
 
 - **📦 Zero-Dependency Go Binary**: Standalone Go executable with the React 19 SPA embedded via `go:embed`—no external asset servers or database processes required. ([Developer Guide](docs/developer_guide.md))
-- **🤖 9 Built-in MCP Tools**: Comprehensive semantic tools over Streamable HTTP and stdio, providing agents safe search, structured reads, optimistic writes, and rollback controls. ([MCP Server Guide](docs/mcp_server.md))
+- **🤖 7 Built-in MCP Tools**: Comprehensive semantic tools over Streamable HTTP and stdio, providing agents safe search, structured reads, optimistic writes, and rollback controls. ([MCP Server Guide](docs/mcp_server.md))
 - **📂 Flat-File Markdown & OKF v0.2**: All pages persist as human-readable Markdown files with conformant Open Knowledge Format front matter and five trust signals (provenance, trust, freshness, lifecycle, and computations). ([OKF Guide](docs/okf_v02_guide.md))
 - **🧠 Isolated AI Agent Memories & Custom Skills**: Dedicated storage for agent plans, skills, and memories, cleanly segregated from standard notes with two-axis memory classification (`memory_kind` and `memory_type`). ([Skills Guide](docs/aiagent_skills.md) · [Tags & Memory Guide](docs/tags.md))
 - **🕒 Gzipped History & Visual Diffs**: Compressed `.md.gz` revision snapshots with split or unified visual diffs, instant rollbacks, and optimistic locking conflict guards. ([Version Control Guide](docs/version_control.md))
@@ -133,6 +133,7 @@ To run a stdio MCP server alongside your running web instance — or standalone,
 - **🔍 Bleve Full-Text Search Engine**: Embedded Bleve index with real-time indexing, boolean query expressions, term scoring, and highlighted matching snippets. ([User Guide](docs/user_guide.md))
 - **📡 Real-Time SSE Updates & Activity Drawer**: Single-connection Server-Sent Events push live document edits, glowing unread badges, and detailed audit history to the slide-in Activity Drawer. ([Editor & Activity Guide](docs/editor_activity_linter_guide.md))
 - **📊 Responsive 4K Reader & Mermaid Diagrams**: Viewport-scaling reading column for ultra-wide displays, native theme-aware Mermaid SVG diagram rendering, and clean PDF exports. ([Reader & Dashboard Guide](docs/reader_dashboard_guide.md))
+- **🎨 Dual-Mode Themes & Seasonal Scheduling**: 25 built-in Light and Dark themes (`default` plus 24 US holiday and remembrance observances with fixed annual and movable Easter scheduling), subtle traditional seasonal view motifs, and an interactive custom theme designer. ([Themes Guide](docs/theme_guide.md))
 - **📋 Rich Text Clipboard & Formatted Sharing**: One-click "Copy as Rich Text" in the Share & Export menu writes both HTML and plain text to the clipboard for formatted pasting directly into rich-text applications like Microsoft Teams, Outlook, Word, and Slack without raw markdown syntax. ([Rich Text Sharing Guide](docs/rich_text_sharing_guide.md))
 
 ---

@@ -17,7 +17,7 @@ import type { Theme, ThemeColors } from './components/ThemeManagerModal';
  *
  * Nothing in the type system connects them. Drop or rename one in step 4 and every affected
  * utility class silently resolves to nothing — a broken colour in a theme that may not be looked
- * at for months. There are 16 built-in themes with light and dark variants, so 32 colour schemes
+ * at for months. There are 25 built-in themes with light and dark variants, so 50 colour schemes
  * ride on this and no test previously covered any of it.
  *
  * These tests exist as a *pre-migration baseline* for the Tailwind v4 upgrade, which moves the
@@ -246,7 +246,7 @@ describe('theme contract: applying a theme projects every colour onto :root', ()
   });
 
   it('projects every colour for every theme it is given', async () => {
-    // Stands in for the 16 built-in themes: the Go side asserts each one defines all ten colours,
+    // Stands in for the 25 built-in themes: the Go side asserts each one defines all ten colours,
     // and this asserts the projection is per-theme rather than something the first theme happens
     // to leave behind on :root.
     const themes = ['default', 'halloween', 'christmas'].map(fullTheme);

@@ -208,7 +208,7 @@ services:
     restart: always
     environment:
       - NEXWIKI_NAME=Corporate Second Brain
-      - NEXWIKI_THEME=nordic
+      - NEXWIKI_THEME=default
       - NEXWIKI_ALLOWED_ORIGINS=https://wiki.yourdomain.com
       - NEXWIKI_SECRET_SCAN=refuse
       - NEXWIKI_PLAN_ARCHIVE_AFTER_DAYS=60

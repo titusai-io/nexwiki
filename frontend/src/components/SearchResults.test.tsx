@@ -17,7 +17,7 @@ describe('SearchResults', () => {
       json: async () => [],
     }));
     await act(async () => {
-      render(<SearchResults initialQuery="golang" onNavigate={mockOnNavigate} wikiName="My Wiki" />);
+      render(<SearchResults initialQuery="golang" onNavigate={mockOnNavigate} wikiName="My Wiki" activeTheme="default" darkMode={false} />);
     });
     expect(screen.getByRole('textbox')).toBeInTheDocument();
   });
@@ -29,7 +29,7 @@ describe('SearchResults', () => {
     }));
 
     await act(async () => {
-      render(<SearchResults initialQuery="nonexistent" onNavigate={mockOnNavigate} wikiName="My Wiki" />);
+      render(<SearchResults initialQuery="nonexistent" onNavigate={mockOnNavigate} wikiName="My Wiki" activeTheme="default" darkMode={false} />);
     });
 
     await waitFor(() => {
@@ -53,7 +53,7 @@ describe('SearchResults', () => {
     }));
 
     await act(async () => {
-      render(<SearchResults initialQuery="golang" onNavigate={mockOnNavigate} wikiName="My Wiki" />);
+      render(<SearchResults initialQuery="golang" onNavigate={mockOnNavigate} wikiName="My Wiki" activeTheme="default" darkMode={false} />);
     });
 
     await waitFor(() => {
@@ -72,7 +72,7 @@ describe('SearchResults', () => {
     }));
 
     await act(async () => {
-      render(<SearchResults initialQuery="go" onNavigate={onNavigate} wikiName="Wiki" />);
+      render(<SearchResults initialQuery="go" onNavigate={onNavigate} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
 
     await waitFor(() => screen.getByText('Go Guide'));
@@ -87,7 +87,7 @@ describe('SearchResults', () => {
     }));
 
     await act(async () => {
-      render(<SearchResults initialQuery="" onNavigate={mockOnNavigate} wikiName="Wiki" />);
+      render(<SearchResults initialQuery="" onNavigate={mockOnNavigate} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
 
     await waitFor(() => {
@@ -99,11 +99,32 @@ describe('SearchResults', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network error')));
 
     await act(async () => {
-      render(<SearchResults initialQuery="test" onNavigate={mockOnNavigate} wikiName="Wiki" />);
+      render(<SearchResults initialQuery="test" onNavigate={mockOnNavigate} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
 
     await waitFor(() => {
       expect(screen.queryByText(/Loading/i)).not.toBeInTheDocument();
     });
+  });
+
+  it('renders the theme ornament for holiday themes and omits it for default', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    }));
+
+    const { rerender } = render(
+      <SearchResults initialQuery="holiday" onNavigate={mockOnNavigate} wikiName="Wiki" activeTheme="thanksgiving" darkMode={false} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('theme-ornament')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('theme-ornament')).toHaveAttribute('data-theme-motif', 'thanksgiving');
+
+    rerender(
+      <SearchResults initialQuery="holiday" onNavigate={mockOnNavigate} wikiName="Wiki" activeTheme="default" darkMode={false} />,
+    );
+    expect(screen.queryByTestId('theme-ornament')).not.toBeInTheDocument();
   });
 });

@@ -64,26 +64,26 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const diffLines = getDiffLines();
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg overflow-hidden animate-fade-in">
+    <div className="flex-1 flex flex-col h-full bg-themeBgSecondary rounded-2xl border border-themeBorder shadow-lg overflow-hidden animate-fade-in">
       
       {/* Diff View Header Controls */}
-      <div className="p-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/50 backdrop-blur-md flex items-center justify-between gap-4 select-none">
+      <div className="p-4 border-b border-themeBorder bg-themeBgPrimary/60 backdrop-blur-md flex items-center justify-between gap-4 select-none">
         <div className="space-y-1">
-          <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider">Comparison Diffs</h3>
-          <p className="text-[10px] text-slate-400 font-mono">
+          <h3 className="text-xs font-bold text-themeTextPrimary uppercase tracking-wider">Comparison Diffs</h3>
+          <p className="text-[10px] text-themeTextMuted font-mono">
             Comparing: {oldTitle} ➔ {newTitle}
           </p>
         </div>
 
         {/* Layout Selector Controls */}
-        <div className="flex items-center gap-1 rounded-xl bg-slate-200/60 dark:bg-slate-950 p-1">
+        <div className="flex items-center gap-1 rounded-xl bg-themeBgPrimary border border-themeBorder/60 p-1">
           <button
             type="button"
             onClick={() => onLayoutChange('split')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 text-[10px] font-bold transition-all ${
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 text-[10px] font-bold transition-all cursor-pointer ${
               layoutMode === 'split'
-                ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-xs scale-102'
-                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+                ? 'bg-themeBgSecondary text-themeTextPrimary shadow-xs scale-102'
+                : 'text-themeTextMuted hover:text-themeTextPrimary'
             }`}
           >
             <Columns size={12} />
@@ -92,10 +92,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
           <button
             type="button"
             onClick={() => onLayoutChange('unified')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 text-[10px] font-bold transition-all ${
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 text-[10px] font-bold transition-all cursor-pointer ${
               layoutMode === 'unified'
-                ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-xs scale-102'
-                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+                ? 'bg-themeBgSecondary text-themeTextPrimary shadow-xs scale-102'
+                : 'text-themeTextMuted hover:text-themeTextPrimary'
             }`}
           >
             <List size={12} />
@@ -105,10 +105,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
       </div>
 
       {/* Render Engine Content */}
-      <div className="flex-1 overflow-auto bg-slate-50/20 dark:bg-slate-950/10 p-4 min-h-[300px]">
+      <div className="flex-1 overflow-auto bg-themeBgPrimary/40 p-4 min-h-[300px]">
         {layoutMode === 'unified' ? (
           /* ================= UNIFIED INLINE LAYOUT ================= */
-          <div className="font-mono text-xs leading-relaxed border border-slate-200/60 dark:border-slate-800/60 rounded-xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-900 bg-white dark:bg-slate-900 shadow-xs">
+          <div className="font-mono text-xs leading-relaxed border border-themeBorder rounded-xl overflow-hidden divide-y divide-themeBorder/40 bg-themeBgSecondary shadow-xs">
             {diffLines.map((line, index) => {
               const isAdded = line.type === 'added';
               const isRemoved = line.type === 'removed';
@@ -120,14 +120,14 @@ export const DiffView: React.FC<DiffViewProps> = ({
                       ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-l-4 border-emerald-500'
                       : isRemoved
                       ? 'bg-rose-500/10 text-rose-800 dark:text-rose-300 border-l-4 border-rose-500'
-                      : 'text-slate-600 dark:text-slate-400 border-l-4 border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                      : 'text-themeTextSecondary border-l-4 border-transparent hover:bg-themeBgPrimary/60'
                   }`}
                 >
                   {/* Line Numbers */}
-                  <span className="text-[9px] font-semibold text-slate-450 dark:text-slate-500 select-none text-right pr-3 py-1 border-r border-slate-150 dark:border-slate-800/60">
+                  <span className="text-[9px] font-semibold text-themeTextMuted select-none text-right pr-3 py-1 border-r border-themeBorder/60">
                     {line.oldLineNumber || ''}
                   </span>
-                  <span className="text-[9px] font-semibold text-slate-450 dark:text-slate-500 select-none text-right pr-3 py-1 border-r border-slate-150 dark:border-slate-800/60">
+                  <span className="text-[9px] font-semibold text-themeTextMuted select-none text-right pr-3 py-1 border-r border-themeBorder/60">
                     {line.newLineNumber || ''}
                   </span>
                   {/* Content line */}
@@ -143,11 +143,11 @@ export const DiffView: React.FC<DiffViewProps> = ({
           </div>
         ) : (
           /* ================= SPLIT PANE LAYOUT ================= */
-          <div className="grid grid-cols-2 divide-x divide-slate-200 dark:divide-slate-800 border border-slate-200/60 dark:border-slate-800/60 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+          <div className="grid grid-cols-2 divide-x divide-themeBorder border border-themeBorder rounded-xl overflow-hidden bg-themeBgSecondary shadow-xs">
             
             {/* Left Pane (Old / Deletions) */}
-            <div className="flex flex-col font-mono text-xs leading-relaxed overflow-x-auto divide-y divide-slate-100 dark:divide-slate-900">
-              <div className="p-3 bg-slate-50/50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase font-bold tracking-wider text-slate-400">
+            <div className="flex flex-col font-mono text-xs leading-relaxed overflow-x-auto divide-y divide-themeBorder/40">
+              <div className="p-3 bg-themeBgPrimary/60 border-b border-themeBorder text-[10px] uppercase font-bold tracking-wider text-themeTextMuted">
                 {oldTitle}
               </div>
               {diffLines
@@ -158,10 +158,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     className={`grid grid-cols-[40px_1fr] py-1 ${
                       line.type === 'removed'
                         ? 'bg-rose-500/10 text-rose-800 dark:text-rose-300 font-semibold border-l-4 border-rose-500'
-                        : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/30 border-l-4 border-transparent'
+                        : 'text-themeTextSecondary hover:bg-themeBgPrimary/60 border-l-4 border-transparent'
                     }`}
                   >
-                    <span className="text-[9px] text-right text-slate-400 select-none pr-3 border-r border-slate-150 dark:border-slate-800/60">
+                    <span className="text-[9px] text-right text-themeTextMuted select-none pr-3 border-r border-themeBorder/60">
                       {line.oldLineNumber}
                     </span>
                     <span className="pl-4 whitespace-pre-wrap select-text break-all">
@@ -175,8 +175,8 @@ export const DiffView: React.FC<DiffViewProps> = ({
             </div>
 
             {/* Right Pane (New / Additions) */}
-            <div className="flex flex-col font-mono text-xs leading-relaxed overflow-x-auto divide-y divide-slate-100 dark:divide-slate-900">
-              <div className="p-3 bg-slate-50/50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase font-bold tracking-wider text-slate-400">
+            <div className="flex flex-col font-mono text-xs leading-relaxed overflow-x-auto divide-y divide-themeBorder/40">
+              <div className="p-3 bg-themeBgPrimary/60 border-b border-themeBorder text-[10px] uppercase font-bold tracking-wider text-themeTextMuted">
                 {newTitle}
               </div>
               {diffLines
@@ -187,10 +187,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     className={`grid grid-cols-[40px_1fr] py-1 ${
                       line.type === 'added'
                         ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-semibold border-l-4 border-emerald-500'
-                        : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/30 border-l-4 border-transparent'
+                        : 'text-themeTextSecondary hover:bg-themeBgPrimary/60 border-l-4 border-transparent'
                     }`}
                   >
-                    <span className="text-[9px] text-right text-slate-400 select-none pr-3 border-r border-slate-150 dark:border-slate-800/60">
+                    <span className="text-[9px] text-right text-themeTextMuted select-none pr-3 border-r border-themeBorder/60">
                       {line.newLineNumber}
                     </span>
                     <span className="pl-4 whitespace-pre-wrap select-text break-all">

@@ -17,6 +17,7 @@ import {
 import { matchesFilter } from '../filterUtils';
 import { DirectorySection } from './DirectorySection';
 import { FilterHelpModal } from './FilterHelpModal';
+import { ThemeOrnament } from './ThemeOrnament';
 
 /**
  * Most plans in a long-lived wiki are finished, so the dashboard's useful default view is the
@@ -59,6 +60,8 @@ interface HeroProps {
   onNavigate: (slug: string) => void;
   onCreateNew: (type: 'article' | 'plan' | 'skill') => void;
   wikiName: string;
+  activeTheme: string;
+  darkMode: boolean;
   /**
    * Restore the filters, expanded sections, and scroll position saved when the dashboard was
    * last unmounted. True for back/forward navigation and reloads; false for a deliberate
@@ -67,7 +70,7 @@ interface HeroProps {
   restoreUiState?: boolean;
 }
 
-export const Hero: React.FC<HeroProps> = ({ articles, onNavigate, onCreateNew, wikiName, restoreUiState = false }) => {
+export const Hero: React.FC<HeroProps> = ({ articles, onNavigate, onCreateNew, wikiName, activeTheme, darkMode, restoreUiState = false }) => {
   // Read once at mount: lazy useState initializers only run then, which is exactly the
   // restore-on-remount semantics wanted (SSE-driven re-renders never reset the state).
   const [saved] = useState<Partial<HomeUiState> | null>(() => (restoreUiState ? readHomeUiState() : null));
@@ -374,10 +377,13 @@ export const Hero: React.FC<HeroProps> = ({ articles, onNavigate, onCreateNew, w
         </div>
 
         {/* Footer */}
-        <div className="pt-6 flex items-center justify-center gap-1.5 text-center text-xs text-themeTextMuted select-none font-medium">
-          <span>Made with</span>
-          <Heart size={11} className="text-rose-500 fill-rose-500 animate-pulse" />
-          <span>for serious and fun brainstorming.</span>
+        <div className="space-y-4">
+          <ThemeOrnament themeName={activeTheme} darkMode={darkMode} className="mt-10 mb-2" />
+          <div className="pt-2 flex items-center justify-center gap-1.5 text-center text-xs text-themeTextMuted select-none font-medium">
+            <span>Made with</span>
+            <Heart size={11} className="text-rose-500 fill-rose-500 animate-pulse" />
+            <span>for serious and fun brainstorming.</span>
+          </div>
         </div>
 
       </div>

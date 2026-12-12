@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2, Check, Palette } from 'lucide-react';
+import { X, Plus, Trash2, Check, Palette, Calendar } from 'lucide-react';
 import { formatThemeName } from '../utils';
 
 export interface ThemeColors {
@@ -16,10 +16,11 @@ export interface ThemeColors {
 }
 
 export interface ThemeSchedule {
-  start_month: number;
-  start_day: number;
-  end_month: number;
-  end_day: number;
+  start_month?: number;
+  start_day?: number;
+  end_month?: number;
+  end_day?: number;
+  dynamic?: string;
 }
 
 export interface Theme {
@@ -45,6 +46,33 @@ const formatMonthName = (month: number): string => {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return months[month - 1] || '';
 };
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function formatThemeSchedule(schedule: ThemeSchedule): string {
+  if (schedule.dynamic === 'easter') {
+    return 'Easter (movable)';
+  }
+  if (schedule.dynamic) {
+    return schedule.dynamic
+      .split(/[-_\s]+/)
+      .filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+  }
+  if (
+    schedule.start_month != null &&
+    schedule.start_day != null &&
+    schedule.end_month != null &&
+    schedule.end_day != null
+  ) {
+    const startMonth = formatMonthName(schedule.start_month);
+    const endMonth = formatMonthName(schedule.end_month);
+    if (startMonth && endMonth) {
+      return `${startMonth} ${schedule.start_day} - ${endMonth} ${schedule.end_day}`;
+    }
+  }
+  return '';
+}
 
 
 const colorFields: { key: keyof ThemeColors; label: string; desc: string }[] = [
@@ -237,16 +265,16 @@ export const ThemeManagerModal: React.FC<ThemeManagerModalProps> = ({
                       <span className="text-[10px] opacity-80 font-normal">
                         Default: {theme.default_mode} mode
                       </span>
-                      {theme.schedule && (
-                        <span className="inline-flex items-center gap-1 mt-1.5 text-[9px] font-bold px-2 py-0.5 rounded-full bg-themeAccentBg/40 border border-themeAccent/20 text-themeAccent max-w-fit select-none">
-                          {theme.name === 'halloween' && '🎃 '}
-                          {theme.name === 'christmas' && '🎄 '}
-                          {theme.name === 'independence-day' && '🎆 '}
-                          {theme.name === 'new-years' && '✨ '}
-                          {!['halloween', 'christmas', 'independence-day', 'new-years'].includes(theme.name) && '📅 '}
-                          {formatMonthName(theme.schedule.start_month)} {theme.schedule.start_day} - {formatMonthName(theme.schedule.end_month)} {theme.schedule.end_day}
-                        </span>
-                      )}
+                      {(() => {
+                        const scheduleLabel = theme.schedule ? formatThemeSchedule(theme.schedule) : '';
+                        if (!scheduleLabel) return null;
+                        return (
+                          <span className="inline-flex items-center gap-1 mt-1.5 text-[9px] font-bold px-2 py-0.5 rounded-full bg-themeAccentBg/40 border border-themeAccent/20 text-themeAccent max-w-fit select-none">
+                            <Calendar className="w-3 h-3 shrink-0" />
+                            <span>{scheduleLabel}</span>
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-2">
                       {isActive && <Check size={14} className="text-themeAccent shrink-0" />}

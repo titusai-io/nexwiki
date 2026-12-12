@@ -13,6 +13,7 @@ import { statusBadgeClass } from './statusTags';
 import { memoryKindBadgeClass, MEMORY_KIND_HINTS } from './memoryKinds';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ThemeManagerModal } from './components/ThemeManagerModal';
+import { ThemeOrnament } from './components/ThemeOrnament';
 import { useSSE } from './hooks/useSSE';
 import { useWikiUpdates } from './hooks/useWikiUpdates';
 import { useCoalescedCallback } from './hooks/useCoalescedCallback';
@@ -444,8 +445,8 @@ export const App: React.FC = () => {
   // Loading Screen Template
   if (isLoading) {
     return (
-      <div className="w-screen h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-white transition-colors select-none">
-        <Loader2 className="animate-spin text-indigo-600 dark:text-emerald-400 mb-4" size={40} />
+      <div className="w-screen h-screen flex flex-col items-center justify-center bg-themeBgPrimary text-themeTextPrimary transition-colors select-none">
+        <Loader2 className="animate-spin text-themeAccent mb-4" size={40} />
         <h2 className="text-base font-bold tracking-tight">Syncing Wiki Workspace...</h2>
       </div>
     );
@@ -497,7 +498,7 @@ export const App: React.FC = () => {
           {/* Subtle Border-Aligned Slide Toggle Button */}
           <button
             onClick={() => setIsSidebarOpen(prev => !prev)}
-            className="absolute top-1/2 -right-3.5 transform -translate-y-1/2 z-50 w-7 h-7 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-themeAccent dark:hover:text-themeAccent shadow-md hover:scale-110 active:scale-95 transition-all duration-200 cursor-pointer flex items-center justify-center no-print"
+            className="absolute top-1/2 -right-3.5 transform -translate-y-1/2 z-50 w-7 h-7 rounded-full bg-themeBgSecondary border border-themeBorder text-themeTextMuted hover:text-themeAccent shadow-md hover:scale-110 active:scale-95 transition-all duration-200 cursor-pointer flex items-center justify-center no-print"
             title={isSidebarOpen ? "Minimize Sidebar" : "Expand Sidebar"}
             aria-label={isSidebarOpen ? "Minimize Sidebar" : "Expand Sidebar"}
           >
@@ -539,6 +540,8 @@ export const App: React.FC = () => {
           onNavigate={handleNavigate}
           onCreateNew={(type: 'article' | 'plan' | 'skill') => navigate(`/new?type=${type}`)}
           wikiName={wikiName}
+          activeTheme={activeThemeName}
+          darkMode={darkMode}
           // Back/forward and reloads restore the dashboard as it was left; clicking Home
           // deliberately gives a clean one.
           restoreUiState={navigationKind !== 'push'}
@@ -549,16 +552,18 @@ export const App: React.FC = () => {
           initialQuery={routeInfo.searchQuery || ''}
           onNavigate={handleNavigate}
           wikiName={wikiName}
+          activeTheme={activeThemeName}
+          darkMode={darkMode}
         />
       ) : routeInfo.route === '404' ? (
         // 404-Page Template
-        <div className="flex-1 h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950/40 p-8 select-none">
-          <BookOpen size={48} className="text-slate-300 dark:text-slate-700 animate-bounce mb-4" />
-          <h1 className="text-2xl font-black text-slate-800 dark:text-white">Page Not Found</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">The URL route you accessed does not map to any active wiki article.</p>
+        <div className="flex-1 h-screen flex flex-col items-center justify-center bg-themeBgPrimary p-8 select-none">
+          <BookOpen size={48} className="text-themeTextMuted/50 animate-bounce mb-4" />
+          <h1 className="text-2xl font-black text-themeTextPrimary">Page Not Found</h1>
+          <p className="text-sm text-themeTextMuted mt-2">The URL route you accessed does not map to any active wiki article.</p>
           <button
             onClick={() => navigate('/')}
-            className="mt-6 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm active:scale-95 transition-all shadow-md shadow-indigo-100 dark:shadow-none"
+            className="mt-6 py-2 px-4 rounded-xl bg-themeAccent hover:bg-themeAccentHover text-white font-bold text-sm active:scale-95 transition-all shadow-md"
           >
             Go to Welcome Page
           </button>
@@ -568,21 +573,21 @@ export const App: React.FC = () => {
         <div className="flex-1 h-screen flex overflow-hidden min-w-0">
           
           {/* Main article reader column */}
-          <div className="flex-1 overflow-y-auto h-full px-8 py-10 sm:px-12 md:px-16 bg-white dark:bg-slate-950/20">
+          <div className="flex-1 overflow-y-auto h-full px-8 py-10 sm:px-12 md:px-16 bg-themeBgPrimary">
             {isArticleLoading ? (
               // Article Loading Skeleton
               <div className="max-w-2xl lg:max-w-3xl 2xl:max-w-5xl mx-auto space-y-6 animate-pulse select-none">
-                <div className="h-10 bg-slate-200 dark:bg-slate-800 rounded-xl w-3/4"></div>
+                <div className="h-10 bg-themeBorder/70 rounded-xl w-3/4"></div>
                 <div className="flex gap-4">
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-1/4"></div>
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-1/4"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-1/4"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-1/4"></div>
                 </div>
-                <hr className="border-slate-200 dark:border-slate-800 my-6" />
+                <hr className="border-themeBorder my-6" />
                 <div className="space-y-3">
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-full"></div>
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-11/12"></div>
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-4/5"></div>
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-full"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-full"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-11/12"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-4/5"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-full"></div>
                 </div>
               </div>
             ) : currentArticle ? (
@@ -593,36 +598,36 @@ export const App: React.FC = () => {
               <article className="max-w-2xl lg:max-w-3xl 2xl:max-w-5xl mx-auto space-y-6">
                 
                 {/* Article Header controls */}
-                <div className="flex flex-col gap-4 border-b border-slate-200/60 dark:border-slate-800/60 pb-6 select-none no-print">
+                <div className="flex flex-col gap-4 border-b border-themeBorder pb-6 select-none no-print">
                   
                   {/* Title & Metadata */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
-                      <h1 className="text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
+                      <h1 className="text-4xl font-extrabold text-themeTextPrimary tracking-tight leading-tight">
                         {currentArticle.title}
                       </h1>
                       <button
                         onClick={copyTitle}
-                        className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0"
+                        className="p-1 rounded text-themeTextMuted hover:text-themeTextPrimary hover:bg-themeBgSecondary transition-colors shrink-0 cursor-pointer"
                         title="Copy article title to clipboard"
                       >
                         {copiedTitle ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
                       </button>
                     </div>
                     {currentArticle.description && (
-                      <p className="text-sm text-slate-500 dark:text-slate-400 leading-snug">
+                      <p className="text-sm text-themeTextMuted leading-snug">
                         {currentArticle.description}
                       </p>
                     )}
                     {currentArticle.source && (
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                      <p className="text-[11px] text-themeTextMuted">
                         Source:{' '}
                         {/^https?:\/\//i.test(currentArticle.source) ? (
                           <a
                             href={currentArticle.source}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-indigo-500 dark:text-indigo-400 hover:underline break-all"
+                            className="text-themeAccent hover:text-themeAccentHover hover:underline break-all"
                           >
                             {currentArticle.source}
                           </a>
@@ -631,14 +636,14 @@ export const App: React.FC = () => {
                         )}
                       </p>
                     )}
-                    <div className="flex flex-wrap gap-4 text-[10px] text-slate-400 dark:text-slate-500 font-semibold tracking-wide uppercase">
+                    <div className="flex flex-wrap gap-4 text-[10px] text-themeTextMuted font-semibold tracking-wide uppercase">
                       <span className="flex items-center gap-1">
-                        <Calendar size={11} className="text-indigo-400" />
+                        <Calendar size={11} className="text-themeAccent" />
                         Created {formatDate(currentArticle.created_at)}
                       </span>
                       {currentArticle.timestamp && currentArticle.timestamp !== currentArticle.created_at && (
                         <span className="flex items-center gap-1">
-                          <Clock size={11} className="text-emerald-400" />
+                          <Clock size={11} className="text-themeAccentSecondary" />
                           V{currentArticle.version || 1} Edited {formatDate(currentArticle.timestamp)}
                         </span>
                       )}
@@ -646,7 +651,7 @@ export const App: React.FC = () => {
                           a plan's header says how long it has held its current status. */}
                       {isPlan(currentArticle) && isRealTimestamp(currentArticle.status_changed_at) && currentArticle.status && (
                         <span className="flex items-center gap-1">
-                          <ClipboardList size={11} className="text-teal-400" />
+                          <ClipboardList size={11} className="text-themeAccentSecondary" />
                           {currentArticle.status} since {formatRelativeTime(currentArticle.status_changed_at)}
                         </span>
                       )}
@@ -676,9 +681,9 @@ export const App: React.FC = () => {
                         {currentArticle.trust_tier === 'unverified' && (
                           <span
                             title="Trust Tier: Unverified"
-                            className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-500/10 dark:bg-slate-400/10 border border-slate-500/30 dark:border-slate-400/30 text-slate-600 dark:text-slate-400 shadow-xs"
+                            className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-themeBgSecondary border border-themeBorder text-themeTextMuted shadow-xs"
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500"></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-themeTextMuted"></span>
                             ⚪ Unverified
                           </span>
                         )}
@@ -701,11 +706,11 @@ export const App: React.FC = () => {
                         {isAgentDoc(currentArticle) && (
                           <span
                             title="Document type (set by the agent tools)"
-                            className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/10 dark:bg-emerald-400/10 border border-indigo-500/30 dark:border-emerald-400/30 text-indigo-650 dark:text-emerald-400 shadow-xs"
+                            className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-themeAccentBg border border-themeAccent/30 text-themeAccent shadow-xs"
                           >
                             {currentArticle.type === ContentTypes.Skill ? <Wrench size={10} className="shrink-0" />
                               : currentArticle.type === ContentTypes.Plan ? <ClipboardList size={10} className="shrink-0" />
-                              : <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-emerald-400"></span>}
+                              : <span className="w-1.5 h-1.5 rounded-full bg-themeAccent"></span>}
                             {typeLabel(currentArticle.type)}
                           </span>
                         )}
@@ -715,17 +720,17 @@ export const App: React.FC = () => {
                             <span
                               key={tag}
                               title="Tool-managed memory-scope tag"
-                              className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/10 dark:bg-emerald-400/10 border border-indigo-500/30 dark:border-emerald-400/30 text-indigo-650 dark:text-emerald-400 shadow-xs"
+                              className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-themeAccentBg border border-themeAccent/30 text-themeAccent shadow-xs"
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-emerald-400"></span>
+                              <span className="w-1.5 h-1.5 rounded-full bg-themeAccent"></span>
                               {tag}
                             </span>
                           ) : (
                             <span
                               key={tag}
-                              className="inline-flex items-center gap-1.5 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 shadow-xs"
+                              className="inline-flex items-center gap-1.5 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-themeBgSecondary border border-themeBorder text-themeTextSecondary shadow-xs"
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-600"></span>
+                              <span className="w-1.5 h-1.5 rounded-full bg-themeTextMuted"></span>
                               {tag}
                             </span>
                           );
@@ -746,16 +751,16 @@ export const App: React.FC = () => {
                     </button>
                     <button
                       onClick={handleTriggerEdit}
-                      className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-semibold text-xs shadow-xs hover:scale-[1.02] active:scale-95 transition-all duration-200 cursor-pointer"
+                      className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-themeBorder bg-themeBgSecondary hover:bg-themeAccentBg hover:border-themeAccent/40 text-themeTextSecondary hover:text-themeTextPrimary font-semibold text-xs shadow-xs hover:scale-[1.02] active:scale-95 transition-all duration-200 cursor-pointer"
                     >
                       <Edit size={12} />
                       <span>Edit Page</span>
                     </button>
                     <button
                       onClick={() => setHistoryOpen(true)}
-                      className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-semibold text-xs shadow-xs hover:scale-[1.02] active:scale-95 transition-all duration-200 cursor-pointer"
+                      className="flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-themeBorder bg-themeBgSecondary hover:bg-themeAccentBg hover:border-themeAccent/40 text-themeTextSecondary hover:text-themeTextPrimary font-semibold text-xs shadow-xs hover:scale-[1.02] active:scale-95 transition-all duration-200 cursor-pointer"
                     >
-                      <Clock size={12} className="text-indigo-500" />
+                      <Clock size={12} className="text-themeAccent" />
                       <span>History</span>
                     </button>
 
@@ -765,8 +770,8 @@ export const App: React.FC = () => {
                         onClick={() => setShareDropdownOpen(!shareDropdownOpen)}
                         className={`flex items-center gap-1.5 py-2 px-3.5 rounded-xl border font-semibold text-xs shadow-xs hover:scale-[1.02] active:scale-95 transition-all duration-200 cursor-pointer ${
                           shareDropdownOpen
-                            ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/20 text-indigo-650 dark:text-indigo-400'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300'
+                            ? 'border-themeAccent bg-themeAccentBg text-themeAccent'
+                            : 'border-themeBorder bg-themeBgSecondary hover:bg-themeAccentBg hover:border-themeAccent/40 text-themeTextSecondary hover:text-themeTextPrimary'
                         }`}
                       >
                         <Share2 size={12} />
@@ -780,45 +785,45 @@ export const App: React.FC = () => {
                             onClick={copyMarkdown}
                             className="dropdown-item"
                           >
-                            {copiedMd ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <Copy size={12} className="text-indigo-500" />}
+                            {copiedMd ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <Copy size={12} className="text-themeAccent" />}
                             <span>{copiedMd ? 'Copied Markdown!' : 'Copy Markdown'}</span>
                           </button>
                           <button
                             onClick={copyRichText}
                             className="dropdown-item"
                           >
-                            {copiedRichText ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <ClipboardList size={12} className="text-indigo-500" />}
+                            {copiedRichText ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <ClipboardList size={12} className="text-themeAccent" />}
                             <span>{copiedRichText ? 'Copied Rich Text!' : 'Copy as Rich Text'}</span>
                           </button>
                           <button
                             onClick={copyShareLink}
                             className="dropdown-item"
                           >
-                            {copiedUrl ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <Share2 size={12} className="text-indigo-500" />}
+                            {copiedUrl ? <Check size={12} className="text-emerald-500 animate-pulse" /> : <Share2 size={12} className="text-themeAccent" />}
                             <span>{copiedUrl ? 'Copied Link!' : 'Copy Share Link'}</span>
                           </button>
                           
-                          <div className="my-1 border-t border-slate-100 dark:border-slate-800/40" />
+                          <div className="my-1 border-t border-themeBorder" />
                           
                           <button
                             onClick={exportPDF}
                             className="dropdown-item"
                           >
-                            <Printer size={12} className="text-indigo-500" />
+                            <Printer size={12} className="text-themeAccent" />
                             <span>Export as PDF</span>
                           </button>
                           <button
                             onClick={exportDocx}
                             className="dropdown-item"
                           >
-                            <FileText size={12} className="text-indigo-500" />
+                            <FileText size={12} className="text-themeAccent" />
                             <span>Export as Word</span>
                           </button>
                           <button
                             onClick={exportMarkdown}
                             className="dropdown-item"
                           >
-                            <FileDown size={12} className="text-indigo-500" />
+                            <FileDown size={12} className="text-themeAccent" />
                             <span>Export as Markdown</span>
                           </button>
                         </div>
@@ -856,16 +861,16 @@ export const App: React.FC = () => {
                   )}
 
                   {isSkill(currentArticle) && (
-                    <div className="p-5 rounded-2xl bg-gradient-to-tr from-indigo-500/5 to-purple-500/5 border border-indigo-500/25 dark:border-indigo-500/15 text-slate-700 dark:text-slate-300 shadow-xs flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between no-print select-none backdrop-blur-sm">
+                    <div className="p-5 rounded-2xl bg-themeAccentBg/60 border border-themeAccent/25 text-themeTextSecondary shadow-xs flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between no-print select-none backdrop-blur-sm">
                       <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-xl bg-indigo-500/10 dark:bg-indigo-400/10 text-indigo-600 dark:text-indigo-400 animate-pulse shrink-0">
+                        <div className="p-2 rounded-xl bg-themeAccentBg text-themeAccent animate-pulse shrink-0">
                           <Wrench size={18} />
                         </div>
                         <div>
-                          <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 uppercase tracking-wide">
+                          <h4 className="text-xs font-black text-themeTextPrimary flex items-center gap-1.5 uppercase tracking-wide">
                             AI Agent Skill Active
                           </h4>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                          <p className="text-[10px] text-themeTextMuted mt-0.5 leading-relaxed">
                             Exposed as a custom AI Agent skill registry. Agents can fetch and parse this skill page dynamically.
                           </p>
                         </div>
@@ -875,7 +880,7 @@ export const App: React.FC = () => {
                           href={`/api/skills/${currentArticle.slug}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[10px] font-bold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-655 dark:text-slate-400 transition-all shadow-inner cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl border border-themeBorder bg-themeBgSecondary text-[10px] font-bold hover:bg-themeBgPrimary text-themeTextSecondary transition-all shadow-inner cursor-pointer"
                         >
                           JSON Schema
                         </a>
@@ -883,7 +888,7 @@ export const App: React.FC = () => {
                           href={`/api/skills/${currentArticle.slug}/raw`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold transition-all shadow-md shadow-indigo-500/15 cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-themeAccent hover:bg-themeAccentHover text-white text-[10px] font-bold transition-all shadow-md cursor-pointer"
                         >
                           Raw SKILL.md
                         </a>
@@ -892,16 +897,16 @@ export const App: React.FC = () => {
                   )}
 
                   {isPlan(currentArticle) && (
-                    <div className="p-5 rounded-2xl bg-gradient-to-tr from-emerald-500/5 to-teal-500/5 border border-emerald-500/25 dark:border-emerald-500/15 text-slate-700 dark:text-slate-300 shadow-xs flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between no-print select-none backdrop-blur-sm animate-fade-in">
+                    <div className="p-5 rounded-2xl bg-gradient-to-tr from-emerald-500/5 to-teal-500/5 border border-emerald-500/25 dark:border-emerald-500/15 text-themeTextSecondary shadow-xs flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between no-print select-none backdrop-blur-sm animate-fade-in">
                       <div className="flex items-center gap-3">
                         <div className="p-2 rounded-xl bg-emerald-500/10 dark:bg-emerald-400/10 text-emerald-600 dark:text-emerald-400 animate-pulse shrink-0">
                           <ClipboardList size={18} />
                         </div>
                         <div>
-                          <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 uppercase tracking-wide">
+                          <h4 className="text-xs font-black text-themeTextPrimary flex items-center gap-1.5 uppercase tracking-wide">
                             Collaborative AI Plan Active
                           </h4>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                          <p className="text-[10px] text-themeTextMuted mt-0.5 leading-relaxed">
                             This page is registered as an active AI Plan. You and your connected AI agent can collaboratively manage and execute this roadmap.
                           </p>
                         </div>
@@ -918,38 +923,38 @@ export const App: React.FC = () => {
                   {currentArticle.sources && currentArticle.sources.length > 0 && (
                     <div
                       data-testid="sources-section"
-                      className="p-5 rounded-2xl bg-slate-50/80 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800/80 space-y-3"
+                      className="p-5 rounded-2xl bg-themeBgSecondary/60 border border-themeBorder space-y-3"
                     >
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                        <BookOpen size={13} className="text-indigo-500" />
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-themeTextSecondary flex items-center gap-1.5">
+                        <BookOpen size={13} className="text-themeAccent" />
                         Sources ({currentArticle.sources.length})
                       </h4>
                       <div className="space-y-2">
                         {currentArticle.sources.map((src, idx) => (
                           <div
                             key={src.id || idx}
-                            className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/60 text-xs space-y-1"
+                            className="p-3 rounded-xl bg-themeBgSecondary border border-themeBorder text-xs space-y-1"
                           >
                             <div className="flex flex-wrap items-baseline gap-2">
-                              {src.title && <span className="font-semibold text-slate-900 dark:text-white">{src.title}</span>}
-                              {src.author && <span className="text-slate-500 dark:text-slate-400">by {src.author}</span>}
+                              {src.title && <span className="font-semibold text-themeTextPrimary">{src.title}</span>}
+                              {src.author && <span className="text-themeTextMuted">by {src.author}</span>}
                               {src.resource && (
                                 /^https?:\/\//i.test(src.resource) ? (
                                   <a
                                     href={src.resource}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="text-indigo-500 dark:text-indigo-400 hover:underline break-all"
+                                    className="text-themeAccent hover:text-themeAccentHover hover:underline break-all"
                                   >
                                     {src.resource}
                                   </a>
                                 ) : (
-                                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">{src.resource}</span>
+                                  <span className="font-mono text-[11px] text-themeTextSecondary break-all">{src.resource}</span>
                                 )
                               )}
                             </div>
                             {(src.usage_count !== undefined || src.last_modified) && (
-                              <div className="flex flex-wrap gap-3 text-[10px] text-slate-400 dark:text-slate-500">
+                              <div className="flex flex-wrap gap-3 text-[10px] text-themeTextMuted">
                                 {src.usage_count !== undefined && (
                                   <span>Usage count: {src.usage_count}</span>
                                 )}
@@ -965,16 +970,18 @@ export const App: React.FC = () => {
                   )}
 
                   <BacklinksPanel slug={currentArticle.slug} onNavigate={handleNavigate} />
+
+                  <ThemeOrnament themeName={activeThemeName} darkMode={darkMode} className="mt-12 mb-4" />
                 </div>
               </article>
             ) : (
               // Fallback Article Not Found
               <div className="max-w-2xl lg:max-w-3xl 2xl:max-w-5xl mx-auto py-12 text-center select-none">
-                <h2 className="text-lg font-bold text-slate-800 dark:text-white">Article could not be loaded</h2>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">The requested article body is either blank or was deleted from the disk.</p>
+                <h2 className="text-lg font-bold text-themeTextPrimary">Article could not be loaded</h2>
+                <p className="text-sm text-themeTextMuted mt-2">The requested article body is either blank or was deleted from the disk.</p>
                 <button
                   onClick={() => navigate('/')}
-                  className="mt-6 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors"
+                  className="mt-6 py-2 px-4 rounded-xl bg-themeAccent hover:bg-themeAccentHover text-white font-semibold text-sm transition-colors"
                 >
                   Return to Dashboard
                 </button>
