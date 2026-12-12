@@ -1077,17 +1077,16 @@ func TestProxyChecksARejectedSubscription(t *testing.T) {
 // no tasks-specific code to do it: it mirrors Mcp-Method from the body for any modern request, and
 // the extension's methods carry no Mcp-Name, which methodsWithNameHeader deliberately omits them.
 func TestProxyRelaysTasksGet(t *testing.T) {
-	_, proxy, out := proxyAgainstPrimary(t)
+	primary, proxy, out := proxyAgainstPrimary(t)
 
-	task, err := mcpTasks.create(60000, 500, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	task, err := primary.tasks.create(60000, 500, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		return map[string]interface{}{"audited": true}, nil
 	})
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	t.Cleanup(func() { mcpTasks.remove(task.id) })
-	mcpTasks.launch(task)
-	waitForTaskGoroutines(t)
+	primary.tasks.launch(task)
+	waitForTaskGoroutines(t, primary)
 
 	body := `{"jsonrpc":"2.0","id":9,"method":"tasks/get","params":{"taskId":"` + task.id + `","_meta":{` +
 		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":` +

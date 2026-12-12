@@ -1909,6 +1909,11 @@ func (srv *Server) toolAppendArticle(args json.RawMessage) (interface{}, *JSONRP
 		return nil, &JSONRPCError{Code: -32602, Message: "Missing or invalid arguments. 'slug' and 'content' are required."}
 	}
 
+	if refusal := secretRefusal("document", content, "", ""); refusal != nil {
+		return *refusal, nil
+	}
+	secretNote := secretWarning(warnedSecrets(content, "", ""))
+
 	existing, err := srv.Storage.GetArticle(aArgs.Slug)
 	if err != nil {
 		return ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("Error: article with slug '%s' not found", aArgs.Slug)}}}, nil
@@ -1955,11 +1960,6 @@ func (srv *Server) toolAppendArticle(args json.RawMessage) (interface{}, *JSONRP
 	if summary == "" {
 		summary = fmt.Sprintf("Appended content to %s", existing.Title)
 	}
-
-	if refusal := secretRefusal("document", content, "", ""); refusal != nil {
-		return *refusal, nil
-	}
-	secretNote := secretWarning(warnedSecrets(content, "", ""))
 
 	art, err := srv.Storage.SaveArticleWithOverrides(existing.Slug, existing.Title, newContent, existing.Description, existing.Source, existing.Resource, summary, existing.Tags, existing.Type, ArticleOverrides{KeepSlug: true})
 	if err != nil {

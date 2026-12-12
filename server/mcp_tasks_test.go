@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -131,45 +134,39 @@ func pollTaskUntilTerminal(t *testing.T, srv *Server, id string) map[string]inte
 	}
 }
 
-// waitForTaskGoroutines blocks until every task work goroutine has ended, failing at a deadline.
-// It is how "no goroutine outlives its task" is asserted rather than hoped.
-func waitForTaskGoroutines(t *testing.T) {
+// waitForTaskGoroutines blocks until every task work goroutine on srv has ended, failing at a
+// deadline. It is how "no goroutine outlives its task" is asserted rather than hoped.
+func waitForTaskGoroutines(t *testing.T, srv *Server) {
 	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		mcpTasks.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("task work goroutines outlived their tasks")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.WaitTasks(ctx); err != nil {
+		t.Fatalf("task work goroutines outlived their tasks: %v", err)
 	}
 }
 
-// registryLen reports how many task records the registry holds.
-func registryLen() int {
-	mcpTasks.mu.Lock()
-	defer mcpTasks.mu.Unlock()
-	return len(mcpTasks.tasks)
+// registryLen reports how many task records srv's registry holds.
+func registryLen(srv *Server) int {
+	srv.tasks.mu.Lock()
+	defer srv.tasks.mu.Unlock()
+	return len(srv.tasks.tasks)
 }
 
-// newSyntheticTask registers a task directly in the registry, standing in for a tool that needs
+// newSyntheticTask registers a task directly in srv's registry, standing in for a tool that needs
 // client input mid-flight or work that must stay observable. wiki_health never enters
 // input_required in v1, so the tasks/update mechanics are exercised here rather than through a
 // real tool; the helper is test-only, not production surface.
-func newSyntheticTask(t *testing.T, ttlMs, pollMs int, inputKeys []string, work taskWork) *mcpTask {
+func newSyntheticTask(t *testing.T, srv *Server, ttlMs, pollMs int, inputKeys []string, work taskWork) *mcpTask {
 	t.Helper()
 	requests := map[string]json.RawMessage{}
 	for _, key := range inputKeys {
 		requests[key] = json.RawMessage(`{"method":"elicitation/create","params":{"message":` +
 			strconv.Quote("Provide "+key) + `}}`)
 	}
-	task, err := mcpTasks.create(ttlMs, pollMs, requests, work)
+	task, err := srv.tasks.create(ttlMs, pollMs, requests, work)
 	if err != nil {
 		t.Fatalf("create synthetic task: %v", err)
 	}
-	t.Cleanup(func() { mcpTasks.remove(task.id) })
 	return task
 }
 
@@ -314,7 +311,7 @@ func TestWikiHealthTaskRoundTrip(t *testing.T) {
 		t.Errorf("terminal state changed: %#v", again)
 	}
 
-	waitForTaskGoroutines(t)
+	waitForTaskGoroutines(t, srv)
 }
 
 // TestWikiHealthStaysSynchronousWithoutTheDeclaration pins the opt-in rule: a modern client that
@@ -436,13 +433,12 @@ func TestTasksUnknownTaskIdIsInvalidParams(t *testing.T) {
 func TestTasksMethodsWithoutTheDeclarationAreRefused(t *testing.T) {
 	srv := conformanceServer(t)
 
-	task, err := mcpTasks.create(60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	task, err := srv.tasks.create(60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		return map[string]interface{}{"unreachable": true}, nil
 	})
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	t.Cleanup(func() { mcpTasks.remove(task.id) })
 
 	cases := []struct {
 		name   string
@@ -486,7 +482,7 @@ func TestTasksMethodsWithoutTheDeclarationAreRefused(t *testing.T) {
 func TestTasksExpireWithTheirTTL(t *testing.T) {
 	srv := conformanceServer(t)
 
-	task := newSyntheticTask(t, 200, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	task := newSyntheticTask(t, srv, 200, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		return map[string]interface{}{"never": "served"}, nil
 	})
 
@@ -501,9 +497,9 @@ func TestTasksExpireWithTheirTTL(t *testing.T) {
 	if code := errorCode(t, envelope); code != errCodeInvalidParams {
 		t.Errorf("expired task: error code = %d, want %d", code, errCodeInvalidParams)
 	}
-	mcpTasks.mu.Lock()
-	_, present := mcpTasks.tasks[task.id]
-	mcpTasks.mu.Unlock()
+	srv.tasks.mu.Lock()
+	_, present := srv.tasks.tasks[task.id]
+	srv.tasks.mu.Unlock()
 	if present {
 		t.Error("the expired record was not swept from the registry")
 	}
@@ -521,7 +517,7 @@ func TestTasksUpdateMechanics(t *testing.T) {
 		received = inputs
 		return map[string]interface{}{"received": len(inputs)}, nil
 	}
-	task := newSyntheticTask(t, 60000, 500, []string{"first", "second"}, work)
+	task := newSyntheticTask(t, srv, 60000, 500, []string{"first", "second"}, work)
 
 	// The task waits in input_required, surfacing both requests.
 	result := taskResult(t, srv, task.id)
@@ -577,7 +573,7 @@ func TestTasksUpdateMechanics(t *testing.T) {
 		t.Errorf("the work received %d inputs, want 2", len(received))
 	}
 
-	waitForTaskGoroutines(t)
+	waitForTaskGoroutines(t, srv)
 }
 
 // TestTasksCancelIsCooperative pins v1's cancellation semantics: the ack is immediate and the
@@ -588,11 +584,11 @@ func TestTasksCancelIsCooperative(t *testing.T) {
 	srv := conformanceServer(t)
 
 	release := make(chan struct{})
-	task := newSyntheticTask(t, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	task := newSyntheticTask(t, srv, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		<-release
 		return map[string]interface{}{"discarded": true}, nil
 	})
-	mcpTasks.launch(task)
+	srv.tasks.launch(task)
 
 	if result := taskResult(t, srv, task.id); result["status"] != taskStatusWorking {
 		t.Fatalf("status = %v, want working while the work runs", result["status"])
@@ -619,7 +615,7 @@ func TestTasksCancelIsCooperative(t *testing.T) {
 	// The work finishes after the cancellation and its result is discarded: the task stays
 	// cancelled, and no goroutine outlives it.
 	close(release)
-	waitForTaskGoroutines(t)
+	waitForTaskGoroutines(t, srv)
 	if result = taskResult(t, srv, task.id); result["status"] != taskStatusCancelled {
 		t.Errorf("status = %v after the work finished, want still cancelled", result["status"])
 	}
@@ -628,11 +624,11 @@ func TestTasksCancelIsCooperative(t *testing.T) {
 	}
 
 	// A task that already completed is not resurrected by a cancellation.
-	done := newSyntheticTask(t, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	done := newSyntheticTask(t, srv, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		return map[string]interface{}{"done": true}, nil
 	})
-	mcpTasks.launch(done)
-	waitForTaskGoroutines(t)
+	srv.tasks.launch(done)
+	waitForTaskGoroutines(t, srv)
 	tasksCancelCall(t, srv, done.id)
 	result = taskResult(t, srv, done.id)
 	if result["status"] != taskStatusCompleted {
@@ -653,16 +649,15 @@ func TestTasksRunConcurrently(t *testing.T) {
 	ids := make([]string, 0, count)
 	for i := 0; i < count; i++ {
 		marker := fmt.Sprintf("task-%d", i)
-		task, err := mcpTasks.create(60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		task, err := srv.tasks.create(60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 			<-release
 			return map[string]interface{}{"marker": marker}, nil
 		})
 		if err != nil {
 			t.Fatalf("create task %d: %v", i, err)
 		}
-		t.Cleanup(func() { mcpTasks.remove(task.id) })
 		ids = append(ids, task.id)
-		mcpTasks.launch(task)
+		srv.tasks.launch(task)
 	}
 
 	// All run at once: none of them has finished before the release.
@@ -684,32 +679,25 @@ func TestTasksRunConcurrently(t *testing.T) {
 	}
 
 	// No goroutine outlives its task.
-	waitForTaskGoroutines(t)
+	waitForTaskGoroutines(t, srv)
 }
 
 // TestTasksRegistryIsCapBounded pins the size cap: the registry never grows past its bound, no
 // matter how many tasks are created, because the oldest records are evicted to make room.
 func TestTasksRegistryIsCapBounded(t *testing.T) {
-	created := make([]string, 0, maxTasksInRegistry+8)
-	t.Cleanup(func() {
-		for _, id := range created {
-			mcpTasks.remove(id)
-		}
-	})
+	srv := conformanceServer(t)
 
 	for i := 0; i < maxTasksInRegistry+8; i++ {
-		task, err := mcpTasks.create(3600000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		if _, err := srv.tasks.create(3600000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 			return nil, nil
-		})
-		if err != nil {
+		}); err != nil {
 			t.Fatalf("create task %d: %v", i, err)
 		}
-		created = append(created, task.id)
-		if n := registryLen(); n > maxTasksInRegistry {
+		if n := registryLen(srv); n > maxTasksInRegistry {
 			t.Fatalf("registry holds %d tasks after %d creations, cap is %d", n, i+1, maxTasksInRegistry)
 		}
 	}
-	if n := registryLen(); n != maxTasksInRegistry {
+	if n := registryLen(srv); n != maxTasksInRegistry {
 		t.Errorf("registry holds %d tasks, want exactly the cap %d", n, maxTasksInRegistry)
 	}
 }
@@ -720,10 +708,10 @@ func TestTasksRegistryIsCapBounded(t *testing.T) {
 func TestTaskWorkFailuresAreFailedTasks(t *testing.T) {
 	srv := conformanceServer(t)
 
-	task := newSyntheticTask(t, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+	task := newSyntheticTask(t, srv, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
 		return nil, &JSONRPCError{Code: errCodeInternal, Message: "the audit exploded"}
 	})
-	mcpTasks.launch(task)
+	srv.tasks.launch(task)
 
 	completed := pollTaskUntilTerminal(t, srv, task.id)
 	if completed["status"] != taskStatusFailed {
@@ -740,5 +728,112 @@ func TestTaskWorkFailuresAreFailedTasks(t *testing.T) {
 		t.Errorf("error message = %q", msg)
 	}
 
-	waitForTaskGoroutines(t)
+	waitForTaskGoroutines(t, srv)
+}
+
+// TestCreateTaskResultAlwaysSnapshotsWorkingBeforeLaunch pins the race fix in maybeTaskToolCall:
+// even when work fails immediately (e.g., invalid wiki_health arguments failing argument decode
+// in microseconds), CreateTaskResult must always report the initial "working" state with no
+// leaked inline result or error, and the failure surfaces on tasks/get instead.
+func TestCreateTaskResultAlwaysSnapshotsWorkingBeforeLaunch(t *testing.T) {
+	srv := conformanceServer(t)
+
+	badParams := taskParamsWithCaps(t, tasksCaps, map[string]interface{}{
+		"name":      "wiki_health",
+		"arguments": map[string]interface{}{"stale_days": "not-an-integer"},
+	})
+	for i := 0; i < 20; i++ {
+		envelope, status := callModern(t, srv, "tools/call", badParams, nil)
+		if status != http.StatusOK {
+			t.Fatalf("iter %d: status = %d, want 200", i, status)
+		}
+		result, ok := envelope["result"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("iter %d: missing result: %#v", i, envelope)
+		}
+		if result["resultType"] != "task" {
+			t.Fatalf("iter %d: resultType = %v, want \"task\"", i, result["resultType"])
+		}
+		if result["status"] != taskStatusWorking {
+			t.Fatalf("iter %d: CreateTaskResult status = %v, want %q (goroutine raced snapshot)", i, result["status"], taskStatusWorking)
+		}
+		if _, leaked := result["error"]; leaked {
+			t.Fatalf("iter %d: CreateTaskResult leaked inline error: %#v", i, result)
+		}
+		if _, leaked := result["result"]; leaked {
+			t.Fatalf("iter %d: CreateTaskResult leaked inline result: %#v", i, result)
+		}
+		id, _ := result["taskId"].(string)
+		terminal := pollTaskUntilTerminal(t, srv, id)
+		if terminal["status"] != taskStatusFailed {
+			t.Fatalf("iter %d: terminal status = %v, want %q", i, terminal["status"], taskStatusFailed)
+		}
+	}
+	waitForTaskGoroutines(t, srv)
+}
+
+// TestTasksAreIsolatedPerServer pins that task registries live on each Server rather than in
+// package-global state: a task created on one Server is never visible to another.
+func TestTasksAreIsolatedPerServer(t *testing.T) {
+	srvA := conformanceServer(t)
+	srvB := conformanceServer(t)
+
+	task := newSyntheticTask(t, srvA, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		return map[string]interface{}{"ok": true}, nil
+	})
+	if res := taskResult(t, srvA, task.id); res["status"] != taskStatusWorking {
+		t.Fatalf("srvA status = %v, want working", res["status"])
+	}
+	envelope, status := callModern(t, srvB, "tasks/get", tasksGetParams(t, task.id), nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("srvB status = %d, want 400", status)
+	}
+	if code := errorCode(t, envelope); code != errCodeInvalidParams {
+		t.Errorf("srvB error code = %d, want %d", code, errCodeInvalidParams)
+	}
+}
+
+// TestWaitTasksDrainsAndRespectsContext pins the shutdown drain hook: WaitTasks blocks until
+// running background tasks finish and returns ctx.Err() if the deadline expires first.
+func TestWaitTasksDrainsAndRespectsContext(t *testing.T) {
+	srv := conformanceServer(t)
+
+	release := make(chan struct{})
+	task := newSyntheticTask(t, srv, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		<-release
+		return map[string]interface{}{"done": true}, nil
+	})
+	srv.tasks.launch(task)
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := srv.WaitTasks(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitTasks with running task: err = %v, want DeadlineExceeded", err)
+	}
+
+	close(release)
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer drainCancel()
+	if err := srv.WaitTasks(drainCtx); err != nil {
+		t.Fatalf("WaitTasks after release: err = %v, want nil", err)
+	}
+}
+
+// TestCancelledBeforeLaunchSkipsWork pins that a task cancelled before its goroutine runs never
+// invokes its work function.
+func TestCancelledBeforeLaunchSkipsWork(t *testing.T) {
+	srv := conformanceServer(t)
+
+	var ran atomic.Bool
+	task := newSyntheticTask(t, srv, 60000, 0, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		ran.Store(true)
+		return map[string]interface{}{"ran": true}, nil
+	})
+	task.cancel()
+	srv.tasks.launch(task)
+	waitForTaskGoroutines(t, srv)
+
+	if ran.Load() {
+		t.Error("work ran for a task that was already cancelled before launch")
+	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -90,22 +91,38 @@ type mcpTask struct {
 	updatedAt      time.Time
 }
 
-// taskRegistry holds the live tasks. It is process state, not per-Server state: a process runs
-// one Server, and the registry must outlive any single request regardless of which transport the
-// task was created on.
+// taskRegistry holds the live tasks for a Server. The zero value is ready to use: tasks is
+// allocated lazily on first create so tests that construct &Server{} directly need no extra setup.
 type taskRegistry struct {
 	mu    sync.Mutex
 	tasks map[string]*mcpTask
 
-	// wg tracks every task's work goroutine, so tests — and any future shutdown path — can
-	// observe that no goroutine outlives its task.
+	// wg tracks every task's work goroutine, so tests and graceful shutdown can observe that no
+	// goroutine outlives its task or touches storage after shutdown closes it.
 	wg sync.WaitGroup
 }
 
-// mcpTasks is the registry every task lives in. Package-level because the Server struct is built
-// in handlers.go, which this unit does not own; see the type comment for why per-server state
-// would not buy anything here.
-var mcpTasks = &taskRegistry{tasks: map[string]*mcpTask{}}
+// WaitTasks waits for every background MCP task started on this server to finish, or returns
+// ctx.Err() if ctx expires first. Graceful shutdown calls this after HTTP and stdio have stopped
+// accepting new requests, so no background task is left scanning storage or logging activity
+// after those resources close.
+func (srv *Server) WaitTasks(ctx context.Context) error {
+	return srv.tasks.wait(ctx)
+}
+
+func (r *taskRegistry) wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // newTaskID returns a hex task id with enough entropy that one cannot be guessed or enumerated
 // as a bearer token of another caller's task, as the specification's security section requires.
@@ -129,6 +146,9 @@ func newTaskID() (string, error) {
 func (r *taskRegistry) create(ttlMs, pollIntervalMs int, inputRequests map[string]json.RawMessage, work taskWork) (*mcpTask, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.tasks == nil {
+		r.tasks = map[string]*mcpTask{}
+	}
 	r.sweepLocked(time.Now())
 
 	var id string
@@ -203,18 +223,12 @@ func (r *taskRegistry) launch(task *mcpTask) {
 				task.finish(nil, &JSONRPCError{Code: errCodeInternal, Message: fmt.Sprintf("Task failed: %v", p)})
 			}
 		}()
+		if task.terminal() {
+			return
+		}
 		result, rpcErr := task.work(task.collectedInputs())
 		task.finish(result, rpcErr)
 	}()
-}
-
-// remove drops a task from the registry without touching its work. Nothing in production calls it
-// — tasks are removed only by expiry and the cap — but tests use it to keep the shared registry
-// clean between cases.
-func (r *taskRegistry) remove(id string) {
-	r.mu.Lock()
-	delete(r.tasks, id)
-	r.mu.Unlock()
 }
 
 // sweepLocked drops tasks past their TTL. Called on every registry access, so an abandoned task
@@ -487,16 +501,19 @@ func (srv *Server) maybeTaskToolCall(req *JSONRPCRequest, env paramsEnvelope) (i
 		return nil, nil, false
 	}
 
-	task, err := mcpTasks.create(ttlMs, pollMs, nil, work)
+	task, err := srv.tasks.create(ttlMs, pollMs, nil, work)
 	if err != nil {
 		return nil, &JSONRPCError{Code: errCodeInternal, Message: "Could not create task: " + err.Error()}, true
 	}
-	// The record exists before the response is sent; the work starts after.
-	mcpTasks.launch(task)
-
+	// Snapshot the newly created record before launching its goroutine: otherwise fast-completing
+	// or fast-failing work can finish before snapshot runs and leak status "completed"/"failed"
+	// (and an inline result/error) into CreateTaskResult. The record is already in the registry,
+	// so any subsequent tasks/get resolves it immediately.
 	result := task.snapshot()
 	result["resultType"] = "task"
 	result["_meta"] = map[string]interface{}{metaServerInfo: srv.implementation()}
+
+	srv.tasks.launch(task)
 	return result, nil, true
 }
 
@@ -521,20 +538,20 @@ func (srv *Server) handleTasksMethod(method string, params json.RawMessage) (int
 
 	switch method {
 	case "tasks/get":
-		task, ok := mcpTasks.get(p.TaskID)
+		task, ok := srv.tasks.get(p.TaskID)
 		if !ok {
 			return nil, taskNotFoundError(p.TaskID)
 		}
 		return task.snapshot(), nil
 
 	case "tasks/update":
-		if !mcpTasks.update(p.TaskID, p.InputResponses) {
+		if !srv.tasks.update(p.TaskID, p.InputResponses) {
 			return nil, taskNotFoundError(p.TaskID)
 		}
 		return nil, nil // empty acknowledgement
 
 	case "tasks/cancel":
-		task, ok := mcpTasks.get(p.TaskID)
+		task, ok := srv.tasks.get(p.TaskID)
 		if !ok {
 			return nil, taskNotFoundError(p.TaskID)
 		}

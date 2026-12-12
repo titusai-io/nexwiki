@@ -318,12 +318,13 @@ func TestConformanceHeaderMirroring(t *testing.T) {
 		want    int
 	}{
 		{"missing MCP-Protocol-Version", http.Header{"Mcp-Method": []string{"tools/call"}, "Mcp-Name": []string{"search_wiki"}}, errCodeHeaderMismatch},
-		// A retired header value is answered -32022 by the era gate before mirroring is consulted.
-		{"protocol version names a retired revision", http.Header{
+		// Body carries a supported modern revision while the header disagrees: genuine header
+		// mismatch (-32020), not an unsupported-version rejection (-32022).
+		{"protocol version disagrees with body", http.Header{
 			"Mcp-Protocol-Version": []string{"2025-06-18"},
 			"Mcp-Method":           []string{"tools/call"},
 			"Mcp-Name":             []string{"search_wiki"},
-		}, errCodeUnsupportedProtocolVersion},
+		}, errCodeHeaderMismatch},
 		{"method disagrees with body", http.Header{
 			"Mcp-Protocol-Version": []string{ModernProtocolVersion},
 			"Mcp-Method":           []string{"tools/list"},
@@ -796,11 +797,17 @@ func TestConformanceTransport(t *testing.T) {
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("status = %d, want 405", w.Code)
 		}
+		if allow := w.Header().Get("Allow"); allow != http.MethodPost {
+			t.Errorf("Allow = %q, want %q", allow, http.MethodPost)
+		}
 	})
 	t.Run("DELETE is not allowed", func(t *testing.T) {
 		w := postMCP(t, srv, http.MethodDelete, "", nil)
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("status = %d, want 405", w.Code)
+		}
+		if allow := w.Header().Get("Allow"); allow != http.MethodPost {
+			t.Errorf("Allow = %q, want %q", allow, http.MethodPost)
 		}
 	})
 

@@ -206,8 +206,13 @@ func TestMRTRClientSupportsElicitationForm(t *testing.T) {
 		{name: "form mode declared", capabilities: `{"elicitation":{"form":{}}}`, want: true},
 		{name: "form and url declared", capabilities: mrtrCapsElicitBoth, want: true},
 		// A client declaring elicitation MUST support at least one mode, but a formless
-		// declaration does not permit a form ask.
+		// declaration — including serializers that emit null or false for an omitted optional
+		// "form" field — does not permit a form ask.
 		{name: "url mode only", capabilities: mrtrCapsElicitURL, want: false},
+		{name: "form null with url mode", capabilities: `{"elicitation":{"form":null,"url":{}}}`, want: false},
+		{name: "form null alone", capabilities: `{"elicitation":{"form":null}}`, want: false},
+		{name: "form boolean false", capabilities: `{"elicitation":{"form":false}}`, want: false},
+		{name: "form string", capabilities: `{"elicitation":{"form":"yes"}}`, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1094,4 +1099,32 @@ func TestMRTRTransports(t *testing.T) {
 			t.Fatalf("expected -32602, got %+v", reply.Error)
 		}
 	})
+}
+
+// TestMRTRAppendSecretRefusalRunsBeforeVersionPrompt pins that append_article refuses a secret
+// payload before prompting the caller to confirm a stale loaded_version, matching save_article.
+func TestMRTRAppendSecretRefusalRunsBeforeVersionPrompt(t *testing.T) {
+	srv := newMCPServer(t)
+	if _, err := srv.Storage.SaveArticle("", "Secret Target", "# Initial", "desc", "src", "", "v1", nil, ContentTypeWiki); err != nil {
+		t.Fatalf("seed v1: %v", err)
+	}
+	if _, err := srv.Storage.SaveArticle("secret-target", "Secret Target", "# Updated", "desc", "src", "", "v2", nil, ContentTypeWiki); err != nil {
+		t.Fatalf("seed v2: %v", err)
+	}
+
+	result := mrtrCall(t, srv, mrtrCapsElicitForm, mrtrToolCallParams("append_article", map[string]interface{}{
+		"slug":           "secret-target",
+		"content":        "leaked credential " + awsKey,
+		"loaded_version": 1, // stale, would otherwise trigger MRTR
+	}))
+	if result["resultType"] != "complete" {
+		t.Fatalf("expected immediate secret refusal (resultType complete), got %#v", result)
+	}
+	if result["isError"] != true {
+		t.Errorf("expected isError=true for secret refusal, got %#v", result)
+	}
+	text := mrtrToolText(t, result)
+	if !strings.Contains(strings.ToLower(text), "aws") {
+		t.Errorf("expected secret refusal message, got %q", text)
+	}
 }

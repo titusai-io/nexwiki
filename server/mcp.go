@@ -325,7 +325,7 @@ func (srv *Server) handleRequest(w io.Writer, req *JSONRPCRequest) int {
 	// The retired-era gate runs before any method is dispatched, subscriptions included: a client
 	// still speaking an initialize-based revision is told to upgrade, rather than served a
 	// plausible-looking answer under semantics this server no longer implements.
-	if rpcErr := rejectRetiredEra(req); rpcErr != nil {
+	if rpcErr := rejectRetiredEra(req, env); rpcErr != nil {
 		return srv.writeResponse(w, req, nil, rpcErr)
 	}
 
@@ -545,7 +545,7 @@ func memoryScopeTags(tags []string) []string {
 // agent is the attribution recorded against the call — see resolveAgent.
 func (srv *Server) executeToolCall(params json.RawMessage, agent string) (interface{}, *JSONRPCError) {
 	result, rpcErr := srv.executeToolCallInternal(params)
-	if rpcErr == nil && !isToolError(result) {
+	if rpcErr == nil && !isToolError(result) && !isInputRequired(result) {
 		if resp, ok := result.(ToolResponse); ok && resp.bulk != nil {
 			// Logged per document, as the web equivalent is. The per-call entry would have no slug,
 			// and its action would be guessed from the tool name: an import was logged as a read.
@@ -616,6 +616,14 @@ func (srv *Server) applyLookupDamper(params json.RawMessage, agent string, resul
 func isToolError(result interface{}) bool {
 	resp, ok := result.(ToolResponse)
 	return ok && resp.IsError
+}
+
+// isInputRequired reports whether a tool paused for client input via MRTR rather than completing.
+// Nothing was written or deleted on a pause, so neither the activity log nor the lookup damper
+// should observe the call.
+func isInputRequired(result interface{}) bool {
+	_, ok := result.(*inputRequiredResult)
+	return ok
 }
 
 // executeToolCallInternal parses parameters and executes requested MCP tools.
@@ -718,7 +726,7 @@ func (srv *Server) HandleStreamableHTTP(w http.ResponseWriter, r *http.Request) 
 				srv.writeResponse(&out, &req, nil, rpcErr)
 				_, _ = w.Write(out.Bytes())
 			}
-			if rpcErr := rejectRetiredEra(&req); rpcErr != nil {
+			if rpcErr := rejectRetiredEra(&req, env); rpcErr != nil {
 				refuse(rpcErr)
 				return
 			}
@@ -751,6 +759,7 @@ func (srv *Server) HandleStreamableHTTP(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(status)
 		_, _ = w.Write(out.Bytes())
 	default:
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }

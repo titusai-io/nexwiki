@@ -617,7 +617,7 @@ An **ordinary edit of an existing memory is not gated**: omitted fields are pres
 > Error: version conflict on 'home'. The document is at version 15 on disk; you sent loaded_version 14. Retry once with loaded_version: 15. Re-read only if you need the current content before overwriting it — sending 14 again will fail identically.
 > ```
 >
-> An **elicitation-capable client is asked, not refused**: the conflict returns as an `input_required` result carrying the current version in a form, and the confirmed retry writes on top of it — see [MRTR](#-mrtr--a-refusal-that-becomes-a-question).
+> An **elicitation-capable client is asked, not refused**: the conflict returns as an `input_required` result carrying the current version in a form, and the confirmed retry writes on top of it — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -634,7 +634,7 @@ Append text or logs to the end of an existing document without modifying its met
 * **Annotations**: Title: `Append Article`, `readOnlyHint`: `false`, `destructiveHint`: `false`, `idempotentHint`: `false`, `openWorldHint`: `false`.
 * **Structured output**: None (prose response confirming append and new version number).
 
-> Like `save_article`, an optimistic-locking conflict becomes an `input_required` form for an elicitation-capable client — see [MRTR](#-mrtr--a-refusal-that-becomes-a-question).
+> Like `save_article`, an optimistic-locking conflict becomes an `input_required` form for an elicitation-capable client — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -667,7 +667,7 @@ Permanently delete any document (wiki article, agent memory, plan, or skill) by 
 //   These 2 documents now hold broken links to 'old-decision': …
 ```
 
-> An **elicitation-capable client is asked, not refused**: the refusal returns as an `input_required` form carrying the linking documents, and an accepted `break_links: true` deletes exactly as the argument would — see [MRTR](#-mrtr--a-refusal-that-becomes-a-question).
+> An **elicitation-capable client is asked, not refused**: the refusal returns as an `input_required` form carrying the linking documents, and an accepted `break_links: true` deletes exactly as the argument would — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -738,7 +738,7 @@ Audits the knowledge base for maintenance work in one call: unreadable files, mi
 * **Annotations**: Title: `Wiki Health`, `readOnlyHint`: `true`, `openWorldHint`: `false`.
 * **Structured output**: `structuredContent` as `{total_documents, stale_days, limit, truncated, unreadable_file_count, unreadable_files[], misplaced_document_count, misplaced_documents[], orphan_count, orphans[], total_links, broken_link_count, broken_links[], unsourced_memory_count, unsourced_memories[], unkinded_memory_count, unkinded_memories[], contested_memory_count, contested_memories[], stale_plan_count, stale_plans[], stale_concept_count, stale_concepts[], unreferenced_skill_count, unreferenced_skills[], cold_days, cold_memory_scan_ran, cold_memory_skipped_reason?, cold_memory_count, cold_memories[], duplicate_memory_count, duplicate_memories[], parked_plan_count, plan_status_census}`. `total_links` is every internal link scanned, broken or not, in either form (it was `get_wiki_overview`'s `statistics.total_links`).
 
-> **This is the taskable operation.** A client that declared the `io.modelcontextprotocol/tasks` extension can run the audit in the background: the call answers a `taskId` to poll with `tasks/get` — see [Tasks](#-tasks--wiki_health-in-the-background).
+> **This is the taskable operation.** A client that declared the `io.modelcontextprotocol/tasks` extension can run the audit in the background: the call answers a `taskId` to poll with `tasks/get` — see [Tasks](#tasks--wiki_health-in-the-background).
 
 > **OKF Bundle Operations:** OKF bundle import and export functionality is available via the NexWiki CLI (`nexwiki okf export`, `nexwiki okf import`) and REST API (`GET /api/okf/export`, `POST /api/okf/import`).
 

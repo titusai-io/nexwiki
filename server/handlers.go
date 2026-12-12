@@ -59,6 +59,12 @@ type Server struct {
 	// built without one simply never dampens.
 	damper *lookupDamper
 
+	// tasks holds the live background tasks for the io.modelcontextprotocol/tasks extension
+	// (see mcp_tasks.go). Per-server so independent Server instances never share a task namespace
+	// and so graceful shutdown can drain running tasks before storage closes. Zero value is ready
+	// to use, matching tests that construct &Server{} directly.
+	tasks taskRegistry
+
 	// shuttingDown is closed when the process begins a graceful shutdown. Every long-lived
 	// response stream selects on it and returns.
 	//

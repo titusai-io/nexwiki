@@ -148,12 +148,17 @@ func unsupportedProtocolVersion(requested string) *JSONRPCError {
 
 // rejectRetiredEra answers the two ways a request can ask for an era this server no longer serves:
 // the `initialize` handshake itself, and an MCP-Protocol-Version header naming a revision that is
-// not one this server implements. Both are -32022 UnsupportedProtocolVersion, the rejection that
-// tells a client still speaking an initialize-based revision to upgrade.
+// not one this server implements when the body does not carry a supported modern revision. Both
+// are -32022 UnsupportedProtocolVersion, the rejection that tells a client still speaking an
+// initialize-based revision to upgrade.
+//
+// When the body *does* name a supported modern revision and the header disagrees with it, the
+// request is left to validateModernHeaders so a genuine header/body mismatch answers -32020
+// HeaderMismatch rather than being masked as an unsupported protocol version.
 //
 // A retired revision named in the body's `_meta` is deliberately not handled here:
 // validateModernMeta already answers it, and both produce this same error shape.
-func rejectRetiredEra(req *JSONRPCRequest) *JSONRPCError {
+func rejectRetiredEra(req *JSONRPCRequest, env paramsEnvelope) *JSONRPCError {
 	if req.Method == "initialize" {
 		var initParams struct {
 			ProtocolVersion string `json:"protocolVersion"`
@@ -165,7 +170,8 @@ func rejectRetiredEra(req *JSONRPCRequest) *JSONRPCError {
 		return unsupportedProtocolVersion(requested)
 	}
 	if req.Headers != nil {
-		if version := req.Headers.Get("MCP-Protocol-Version"); version != "" && !supportsModernVersion(version) {
+		bodySupported := env.Meta != nil && supportsModernVersion(env.Meta.ProtocolVersion)
+		if version := req.Headers.Get("MCP-Protocol-Version"); version != "" && !supportsModernVersion(version) && !bodySupported {
 			return unsupportedProtocolVersion(version)
 		}
 	}

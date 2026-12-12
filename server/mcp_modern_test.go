@@ -312,9 +312,9 @@ func TestHeaderBodyValidation(t *testing.T) {
 		mutate  func(http.Header)
 		wantErr int
 	}{
-		// A retired header value never reaches header mirroring: rejectRetiredEra answers it
-		// -32022 first, telling the client which revision the server does implement.
-		{"retired version", func(h http.Header) { h.Set("MCP-Protocol-Version", "2025-06-18") }, errCodeUnsupportedProtocolVersion},
+		// Body carries ModernProtocolVersion while the header disagrees: a genuine header/body
+		// mismatch (-32020), not an unsupported-version rejection (-32022).
+		{"version mismatch", func(h http.Header) { h.Set("MCP-Protocol-Version", "2025-06-18") }, errCodeHeaderMismatch},
 		{"version missing", func(h http.Header) { h.Del("MCP-Protocol-Version") }, errCodeHeaderMismatch},
 		{"method mismatch", func(h http.Header) { h.Set("Mcp-Method", "tools/list") }, errCodeHeaderMismatch},
 		{"method missing", func(h http.Header) { h.Del("Mcp-Method") }, errCodeHeaderMismatch},

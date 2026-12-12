@@ -108,15 +108,25 @@ func clientSupportsElicitationForm(env paramsEnvelope) bool {
 		return false
 	}
 	raw, declared := caps["elicitation"]
-	if !declared || len(raw) == 0 || string(raw) == "null" {
+	if !declared || len(raw) == 0 {
 		return false
 	}
 	var elicitation map[string]json.RawMessage
-	if json.Unmarshal(raw, &elicitation) != nil {
+	if json.Unmarshal(raw, &elicitation) != nil || elicitation == nil {
 		return false
 	}
-	_, hasForm := elicitation["form"]
-	return len(elicitation) == 0 || hasForm
+	if len(elicitation) == 0 {
+		return true
+	}
+	formRaw, hasForm := elicitation["form"]
+	if !hasForm {
+		return false
+	}
+	// A client serializing omitted optional fields as null (e.g., {"form": null, "url": {}}) or
+	// sending a non-object value has not declared form support; require a JSON object just as
+	// clientDeclaresExtension does.
+	var formObj map[string]interface{}
+	return json.Unmarshal(formRaw, &formObj) == nil && formObj != nil
 }
 
 // mrtrContext is the MRTR state of one tools/call request as seen by a tool handler. Handlers
@@ -133,8 +143,9 @@ type mrtrContext struct {
 }
 
 // modernToolCall runs a modern-era tools/call: it parses the MRTR fields the envelope may carry,
-// hands the tool the context it needs to ask for missing input, and applies the hooks every
-// completed tool call gets.
+// hands the tool the context it needs to ask for missing input, and delegates execution and
+// post-call hooks to executeToolCall (which skips logging and damping when a tool pauses for
+// input with *inputRequiredResult).
 func (srv *Server) modernToolCall(req *JSONRPCRequest, env paramsEnvelope) (interface{}, *JSONRPCError) {
 	agent := srv.resolveAgent(req, env)
 
@@ -156,28 +167,7 @@ func (srv *Server) modernToolCall(req *JSONRPCRequest, env paramsEnvelope) (inte
 		params = withoutMRTRContext(params)
 	}
 
-	result, rpcErr := srv.executeToolCallInternal(params)
-	if rpcErr != nil || isToolError(result) {
-		return result, rpcErr
-	}
-	if _, paused := result.(*inputRequiredResult); paused {
-		// The tool asked a question instead of completing: nothing was written or deleted, so
-		// neither the activity log nor the damper may see the call. executeToolCall is not used
-		// here because it would log the pause as a completed write; the hooks below are the ones
-		// it applies to a completed call — keep them in step if it changes.
-		return result, nil
-	}
-
-	var call struct {
-		Name string `json:"name"`
-	}
-	_ = json.Unmarshal(params, &call)
-	if resp, ok := result.(ToolResponse); ok && resp.bulk != nil {
-		srv.publishBulkChanges("mcp", call.Name, agent, resp.bulk.docs)
-	} else {
-		srv.logMCPToolCall(params, agent)
-	}
-	return srv.applyLookupDamper(params, agent, result), nil
+	return srv.executeToolCall(params, agent)
 }
 
 // parseInputResponses extracts the params.inputResponses member: the client's answers to a previous
