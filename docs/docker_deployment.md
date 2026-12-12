@@ -47,7 +47,7 @@ docker run -d \
   -p 9090:9090 \
   -v "/var/lib/nexwiki:/app/data" \
   -e NEXWIKI_NAME="Engineering Second Brain" \
-  -e NEXWIKI_THEME="midnight" \
+  -e NEXWIKI_THEME="default" \
   -e NEXWIKI_THEME_SCHEDULING="true" \
   -e NEXWIKI_PLAN_ARCHIVE_AFTER_DAYS="60" \
   -e NEXWIKI_SECRET_SCAN="refuse" \
@@ -148,7 +148,7 @@ All configuration options supported by NexWiki can be passed into the container 
 | Variable | Default | Purpose |
 |---|---|---|
 | `NEXWIKI_NAME` | `NexWiki` | Custom display title shown in web UI and HTML headers |
-| `NEXWIKI_THEME` | `default` | Initial active color palette (`default`, `midnight`, `forest`, `nordic`, etc.) |
+| `NEXWIKI_THEME` | `default` | Initial active color palette (`default`, `easter`, `halloween`, `christmas`, etc.; see the [Theme Guide](./theme_guide.md)) |
 | `NEXWIKI_THEME_SCHEDULING` | `false` | Enable automatic annual seasonal theme swapping |
 | `NEXWIKI_BIND` | `0.0.0.0` | Default interface inside containers (do not change unless binding specific bridge IPs) |
 | `NEXWIKI_ALLOWED_ORIGINS` | Loopback only | Comma-separated origins allowed to reach the API from browsers; each listed origin's hostname is also an accepted `Host` header value |
@@ -169,7 +169,7 @@ ENTRYPOINT ["/app/nexwiki", "-port=5808", "-data=/app/data"]
 ```
 Any command arguments passed after the image name in `docker run` are appended to the entrypoint invocation. For example:
 ```bash
-docker run -d -p 5808:5808 -v $(pwd)/data:/app/data ghcr.io/titusai-io/nexwiki:latest -theme="midnight"
+docker run -d -p 5808:5808 -v $(pwd)/data:/app/data ghcr.io/titusai-io/nexwiki:latest -theme="default"
 ```
 Because trailing CLI flags take effect during argument parsing, you can customize or override flags directly.
 
