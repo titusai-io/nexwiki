@@ -1075,3 +1075,42 @@ func TestProxyChecksARejectedSubscription(t *testing.T) {
 		}
 	})
 }
+
+// TestProxyRelaysTasksGet covers the tasks extension through the sidecar: a stdio client's
+// tasks/get reaches the primary with the headers the modern era requires, and the task record —
+// which lives in the primary's registry, not the sidecar's — comes back verbatim. The proxy needs
+// no tasks-specific code to do it: it mirrors Mcp-Method from the body for any modern request, and
+// the extension's methods carry no Mcp-Name, which methodsWithNameHeader deliberately omits them.
+func TestProxyRelaysTasksGet(t *testing.T) {
+	_, proxy, out := proxyAgainstPrimary(t)
+
+	task, err := mcpTasks.create(60000, 500, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		return map[string]interface{}{"audited": true}, nil
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	t.Cleanup(func() { mcpTasks.remove(task.id) })
+	mcpTasks.launch(task)
+	waitForTaskGoroutines(t)
+
+	body := `{"jsonrpc":"2.0","id":9,"method":"tasks/get","params":{"taskId":"` + task.id + `","_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":` +
+		`{"extensions":{"io.modelcontextprotocol/tasks":{}}}}}}`
+	runUntilAnswered(t, proxy, out, body)
+	lines := stdoutLines(out)
+	if len(lines) != 1 {
+		t.Fatalf("stdout carries %d lines, want one:\n%s", len(lines), out.String())
+	}
+	msg := assertJSONRPCResponse(t, lines[0], float64(9))
+	result, ok := msg["result"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the relayed tasks/get carried no result: %s", lines[0])
+	}
+	if result["resultType"] != "complete" || result["taskId"] != task.id {
+		t.Errorf("the relayed result is not the task: %v", result)
+	}
+	if result["status"] != taskStatusCompleted {
+		t.Errorf("status = %v, want completed", result["status"])
+	}
+}

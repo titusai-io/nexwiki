@@ -370,18 +370,21 @@ const extensionNexWikiOKF = "io.github.titusai-io/nexwiki-okf"
 
 // serverExtensions is the registration point for extension support: one entry per extension
 // advertised in server/discover's capabilities.extensions, mapped to the settings object the
-// extension defines. Supporting another extension (io.modelcontextprotocol/tasks, for one) starts
-// by adding an entry here; nothing else in the advertisement path needs to change.
+// extension defines. Supporting another extension starts by adding an entry here; nothing else
+// in the advertisement path needs to change.
 //
-// The one entry NexWiki advertises asserts that every NexWiki document is an OKF v0.2 concept
-// document at rest — real YAML front matter — of one of the types Wiki, AI-Agent-Memory,
-// AI-Agent-Plan, AI-Agent-Skill, or Attested Computation (AGENTS.md, "Document types and system
-// tags"). The settings carry the version so a peer can tell which format it is talking to; it
-// tracks OKFVersion so the claim cannot drift from what the server writes. Extensions are opt-in
-// on both sides: a peer that does not know an id ignores it, and no NexWiki method requires an
-// extension, so a peer without one simply gets core behavior.
+// NexWiki currently advertises two. The vendor entry asserts that every NexWiki document is an
+// OKF v0.2 concept document at rest — real YAML front matter — of one of the types Wiki,
+// AI-Agent-Memory, AI-Agent-Plan, AI-Agent-Skill, or Attested Computation (AGENTS.md, "Document
+// types and system tags"). Its settings carry the version so a peer can tell which format it is
+// talking to; it tracks OKFVersion so the claim cannot drift from what the server writes. The
+// tasks entry (mcp_tasks.go) claims the io.modelcontextprotocol/tasks extension, whose settings
+// object the extension defines as empty. Extensions are opt-in on both sides: a peer that does
+// not know an id ignores it, and no NexWiki method requires an extension, so a peer without one
+// simply gets core behavior.
 var serverExtensions = map[string]interface{}{
 	extensionNexWikiOKF: map[string]interface{}{"okfVersion": OKFVersion},
+	extensionTasks:      map[string]interface{}{},
 }
 
 // modernServerCapabilities is what server/discover reports.

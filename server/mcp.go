@@ -463,6 +463,16 @@ func (srv *Server) dispatchModern(req *JSONRPCRequest, env paramsEnvelope) (inte
 		return nil, rpcErr
 	}
 
+	// The tasks extension (io.modelcontextprotocol/tasks) claims two paths the core dispatcher
+	// does not have: the tasks/* methods, and a taskable tool call from a client that declared
+	// the extension. Both live in mcp_tasks.go and build their own result envelope, so they are
+	// answered here, before the core dispatch; everything else falls through unchanged. The
+	// header contract above applies to them as written — Mcp-Protocol-Version and Mcp-Method
+	// required, Mcp-Name not, because the extension's methods carry no name or URI.
+	if result, rpcErr, handled := srv.routeTasksExtension(req, env); handled {
+		return result, rpcErr
+	}
+
 	payload, rpcErr := srv.handleModernMethod(req, env)
 	if rpcErr != nil {
 		return nil, rpcErr
