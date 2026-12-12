@@ -23,12 +23,10 @@ import (
 // Two guards make the pattern safe to offer. The elicitation capability is read from the request's
 // own _meta.clientCapabilities — never remembered from anywhere else — because the specification
 // forbids sending an inputRequests entry a client has not declared support for. And the per-call
-// MRTR context is injected into the tool's arguments by the modern tools/call path alone
+// MRTR context is injected into the tool's arguments by the declaring tools/call path alone
 // (modernToolCall), so a handler's decision to ask is driven by what the envelope declares. Any
-// same-named member a client put in the arguments is removed on every path that does not inject
-// one: modernToolCall strips it for clients that declared nothing, and the legacy dispatch in
-// handleRequest strips it too — the legacy era has no declaration channel, so a legacy client can
-// never reach the MRTR path at all.
+// same-named member a client put in the arguments is removed on the path that does not inject one:
+// a client that declared no elicitation support can never reach the MRTR path at all.
 
 // mrtrContextKey is the reserved member modernToolCall injects into a tool's arguments to carry the
 // request's MRTR context. No tool schema declares it, so it never appears in a tools/list entry;
@@ -259,10 +257,10 @@ func withMRTRContext(params json.RawMessage, inputResponses map[string]json.RawM
 }
 
 // withoutMRTRContext returns the tools/call params with any client-supplied MRTR context removed
-// from the tool's arguments. It runs on every path that cannot inject a context of its own: a
-// modern request from a client that declared no elicitation support, and the legacy dispatch, which
-// has no declaration channel at all — so on those paths a request is indistinguishable, to the tool
-// as well as on the wire, from one that carried nothing under the reserved member.
+// from the tool's arguments. It runs on the path that cannot inject a context of its own: a
+// request from a client that declared no elicitation support — so on that path a request is
+// indistinguishable, to the tool as well as on the wire, from one that carried nothing under the
+// reserved member.
 func withoutMRTRContext(params json.RawMessage) json.RawMessage {
 	members, args, ok := splitToolCallArguments(params)
 	if !ok {
@@ -285,9 +283,8 @@ func withoutMRTRContext(params json.RawMessage) json.RawMessage {
 }
 
 // mrtrContextFromArgs recovers the MRTR context modernToolCall injected into a tool's arguments.
-// It returns nil when the arguments carry no context — the legacy era, or a modern client that did
-// not declare elicitation support — which is a handler's signal to behave exactly as it always
-// has.
+// It returns nil when the arguments carry no context — a client that did not declare elicitation
+// support — which is a handler's signal to behave exactly as it always has.
 func mrtrContextFromArgs(args json.RawMessage) *mrtrContext {
 	if len(args) == 0 {
 		return nil

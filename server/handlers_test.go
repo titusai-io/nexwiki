@@ -1567,10 +1567,15 @@ func TestEnableCORSForBrowserMCPClients(t *testing.T) {
 				want: "supportedVersions",
 			},
 			{
-				name: "legacy initialize",
-				body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
-					`"capabilities":{},"clientInfo":{"name":"browser-client","version":"1.0"}}}`,
-				want: "protocolVersion",
+				name: "prompts/list",
+				body: `{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{"_meta":{` +
+					`"io.modelcontextprotocol/protocolVersion":"` + ModernProtocolVersion + `",` +
+					`"io.modelcontextprotocol/clientCapabilities":{}}}}`,
+				headers: map[string]string{
+					"MCP-Protocol-Version": ModernProtocolVersion,
+					"Mcp-Method":           "prompts/list",
+				},
+				want: "prompts",
 			},
 		}
 

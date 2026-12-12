@@ -299,11 +299,10 @@ func TestMalformedExtensionSettingsDoNotFailTheRequest(t *testing.T) {
 	}
 }
 
-// TestExtensionsAreOptInAndLegacyUnaffected is the graceful-degradation guarantee from both
-// directions: a modern client that sends no extensions field sees no change, and the legacy era
-// — where extensions were never part of the published schemas — keeps exactly the capabilities it
-// always advertised.
-func TestExtensionsAreOptInAndLegacyUnaffected(t *testing.T) {
+// TestExtensionsAreOptIn is the graceful-degradation guarantee: a modern client that sends no
+// extensions field sees no change, and the retired initialize-based era is refused outright rather
+// than told about extensions — there is no legacy surface left to advertise them on.
+func TestExtensionsAreOptIn(t *testing.T) {
 	srv := conformanceServer(t)
 
 	t.Run("modern request without the field is unaffected", func(t *testing.T) {
@@ -320,29 +319,16 @@ func TestExtensionsAreOptInAndLegacyUnaffected(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy initialize advertises no extensions", func(t *testing.T) {
+	t.Run("the retired era is refused, not told about extensions", func(t *testing.T) {
 		envelope, status := callModern(t, srv, "initialize", json.RawMessage(`{"protocolVersion":"2025-06-18"}`), nil)
-		if status != http.StatusOK {
-			t.Fatalf("status = %d, want 200", status)
+		if status != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", status)
 		}
-		result, ok := envelope["result"].(map[string]interface{})
-		if !ok {
-			t.Fatalf("result is %T, want an object", envelope["result"])
+		if code := errorCode(t, envelope); code != errCodeUnsupportedProtocolVersion {
+			t.Errorf("initialize: error code = %d, want %d", code, errCodeUnsupportedProtocolVersion)
 		}
-		capabilities, ok := result["capabilities"].(map[string]interface{})
-		if !ok {
-			t.Fatalf("capabilities is %T, want an object", result["capabilities"])
-		}
-		// Extensions entered the protocol with 2026-07-28; in the initialize-based revisions the
-		// field was never in the published schemas, and the dual-era rule is that each era is
-		// told only what is true for it.
-		if _, present := capabilities["extensions"]; present {
-			t.Error("the legacy initialize result must not advertise extensions")
-		}
-		for _, feature := range []string{"tools", "prompts", "completions", "resources"} {
-			if _, declared := capabilities[feature]; !declared {
-				t.Errorf("legacy capabilities omits %q", feature)
-			}
+		if _, present := envelope["result"]; present {
+			t.Error("a refused initialize must not carry a result")
 		}
 	})
 }

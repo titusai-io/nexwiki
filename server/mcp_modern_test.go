@@ -35,12 +35,11 @@ func modernParams(t *testing.T, version string, extra map[string]interface{}) js
 func callModern(t *testing.T, srv *Server, method string, params json.RawMessage, headers http.Header) (map[string]interface{}, int) {
 	t.Helper()
 	req := &JSONRPCRequest{
-		JSONRPC:  "2.0",
-		Method:   method,
-		Params:   params,
-		ID:       1,
-		Headers:  headers,
-		IsModern: isModernRequest(headers, parseParamsEnvelope(params)),
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  params,
+		ID:      1,
+		Headers: headers,
 	}
 	var buf bytes.Buffer
 	status := srv.handleRequest(&buf, req)
@@ -67,59 +66,96 @@ func errorCode(t *testing.T, envelope map[string]interface{}) int {
 	return int(code)
 }
 
-// TestModernRequestsAreDetectedByMeta pins the era discriminator: the per-request protocolVersion
-// in `_meta`, or — over HTTP, where it is mirrored and required — the MCP-Protocol-Version header.
-// Legacy clients send neither, so the two eras cannot be confused.
+// TestModernRequestsAreDetectedByMeta pins the era-signal detection isModernRequest performs. It
+// no longer selects between dispatch eras — there is only one — but the sidecar proxy still asks
+// it (with nil headers, stdio having none) whether a forwarded message needs the mirrored headers
+// synthesized.
 func TestModernRequestsAreDetectedByMeta(t *testing.T) {
 	modernHeader := http.Header{"Mcp-Protocol-Version": []string{ModernProtocolVersion}}
 
 	modern := parseParamsEnvelope(modernParams(t, ModernProtocolVersion, nil))
 	if !isModernRequest(nil, modern) {
-		t.Error("a request carrying _meta protocolVersion must be treated as modern")
+		t.Error("a request carrying _meta protocolVersion must carry the era signal")
 	}
 
-	legacy := parseParamsEnvelope(json.RawMessage(`{"protocolVersion":"2025-06-18"}`))
-	if isModernRequest(nil, legacy) {
-		t.Error("an initialize-style request must not be treated as modern")
+	// An initialize-style body names its version under a different key; it is not a signal for a
+	// request this server serves.
+	retired := parseParamsEnvelope(json.RawMessage(`{"protocolVersion":"2025-06-18"}`))
+	if isModernRequest(nil, retired) {
+		t.Error("an initialize-style request must not carry the per-request-metadata signal")
 	}
 
 	if isModernRequest(nil, parseParamsEnvelope(nil)) {
-		t.Error("a request with no params must not be treated as modern")
+		t.Error("a request with no params must not carry the signal")
 	}
 
-	// The header alone is enough. A modern client that mis-builds its body must be recognized as
-	// modern and rejected as malformed, not silently served a legacy answer.
+	// The header alone is a signal. A client that mis-builds its body is still recognized and
+	// rejected as malformed (-32602), never served a guess.
 	if !isModernRequest(modernHeader, parseParamsEnvelope(nil)) {
-		t.Error("an MCP-Protocol-Version header naming a modern revision must select the modern era")
+		t.Error("an MCP-Protocol-Version header naming a modern revision must be recognized")
 	}
 
-	// A version we do not implement is not a modern-era signal on its own — the legacy revisions
-	// send this header too, and a legacy value must keep selecting the legacy path.
-	legacyHeader := http.Header{"Mcp-Protocol-Version": []string{"2025-06-18"}}
-	if isModernRequest(legacyHeader, parseParamsEnvelope(nil)) {
-		t.Error("a legacy MCP-Protocol-Version must not select the modern era")
+	// A retired revision named in the header is not a signal: rejectRetiredEra answers it -32022
+	// before header mirroring is ever consulted.
+	retiredHeader := http.Header{"Mcp-Protocol-Version": []string{"2025-06-18"}}
+	if isModernRequest(retiredHeader, parseParamsEnvelope(nil)) {
+		t.Error("a retired MCP-Protocol-Version must not be treated as the modern signal")
 	}
 }
 
-// TestLegacyInitializeStillWorks is the dual-era guarantee: existing clients keep working
-// untouched. This is the regression that would break every currently-connected agent.
-func TestLegacyInitializeStillWorks(t *testing.T) {
+// TestInitializeIsRejected pins the breaking change this unit exists to make: the initialize
+// handshake is answered -32022 UnsupportedProtocolVersion — HTTP 400 — listing the revision the
+// server does implement, so a client still speaking an initialize-based revision is told to
+// upgrade instead of being served a plausible-looking answer.
+func TestInitializeIsRejected(t *testing.T) {
 	srv := newMCPServer(t)
 
 	envelope, status := callModern(t, srv, "initialize", json.RawMessage(`{"protocolVersion":"2025-06-18"}`), nil)
-	if status != http.StatusOK {
-		t.Errorf("legacy initialize should be HTTP 200, got %d", status)
+	if status != http.StatusBadRequest {
+		t.Errorf("retired initialize must be HTTP 400, got %d", status)
 	}
-	result, ok := envelope["result"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("expected a result, got %v", envelope)
+	if code := errorCode(t, envelope); code != errCodeUnsupportedProtocolVersion {
+		t.Errorf("expected code %d, got %d", errCodeUnsupportedProtocolVersion, code)
 	}
-	if result["protocolVersion"] != "2025-06-18" {
-		t.Errorf("legacy initialize should echo the requested version, got %v", result["protocolVersion"])
+	data := envelope["error"].(map[string]interface{})["data"].(map[string]interface{})
+	if data["requested"] != "2025-06-18" {
+		t.Errorf("error data should echo the requested version, got %v", data["requested"])
 	}
-	// The legacy envelope must NOT gain the modern resultType wrapper.
-	if _, present := result["resultType"]; present {
-		t.Error("legacy results must not carry resultType")
+	supported, ok := data["supported"].([]interface{})
+	if !ok || len(supported) == 0 || supported[0] != ModernProtocolVersion {
+		t.Errorf("error data must list the supported revision(s), got %v", data["supported"])
+	}
+
+	// The handshake is rejected whether or not it names a version; what it asks for is simply not
+	// reported when it does not.
+	envelope, status = callModern(t, srv, "initialize", nil, nil)
+	if status != http.StatusBadRequest {
+		t.Errorf("bare initialize must be HTTP 400, got %d", status)
+	}
+	if code := errorCode(t, envelope); code != errCodeUnsupportedProtocolVersion {
+		t.Errorf("expected code %d, got %d", errCodeUnsupportedProtocolVersion, code)
+	}
+	data = envelope["error"].(map[string]interface{})["data"].(map[string]interface{})
+	if _, present := data["requested"]; present {
+		t.Errorf("no requested version should be reported when none was named, got %v", data["requested"])
+	}
+}
+
+// TestNoEraSignalRejectedAsMalformed is what a bare request now gets: the per-request metadata is
+// required, so a request carrying no protocol version — the shape every initialize-era client
+// sends — is answered -32602 rather than served.
+func TestNoEraSignalRejectedAsMalformed(t *testing.T) {
+	srv := newMCPServer(t)
+
+	envelope, status := callModern(t, srv, "tools/list", nil, nil)
+	if status != http.StatusBadRequest {
+		t.Errorf("a request with no era signal must be HTTP 400, got %d", status)
+	}
+	if code := errorCode(t, envelope); code != errCodeInvalidParams {
+		t.Errorf("expected code %d, got %d", errCodeInvalidParams, code)
+	}
+	if _, present := envelope["result"]; present {
+		t.Error("a rejected request must not carry a result")
 	}
 }
 
@@ -238,9 +274,9 @@ func TestMissingClientCapabilitiesRejected(t *testing.T) {
 	}
 }
 
-// TestModernUnknownMethodIs404 pins the status that lets a dual-era client tell a modern server
-// from a legacy HTTP+SSE server that simply does not host the endpoint.
-func TestModernUnknownMethodIs404(t *testing.T) {
+// TestUnknownModernMethodIs404 pins the status that tells a client the endpoint exists and is
+// speaking the revision it expects, but does not host the method it asked for.
+func TestUnknownModernMethodIs404(t *testing.T) {
 	srv := newMCPServer(t)
 
 	envelope, status := callModern(t, srv, "does/notexist", modernParams(t, ModernProtocolVersion, nil), nil)
@@ -276,7 +312,9 @@ func TestHeaderBodyValidation(t *testing.T) {
 		mutate  func(http.Header)
 		wantErr int
 	}{
-		{"version mismatch", func(h http.Header) { h.Set("MCP-Protocol-Version", "2025-06-18") }, errCodeHeaderMismatch},
+		// A retired header value never reaches header mirroring: rejectRetiredEra answers it
+		// -32022 first, telling the client which revision the server does implement.
+		{"retired version", func(h http.Header) { h.Set("MCP-Protocol-Version", "2025-06-18") }, errCodeUnsupportedProtocolVersion},
 		{"version missing", func(h http.Header) { h.Del("MCP-Protocol-Version") }, errCodeHeaderMismatch},
 		{"method mismatch", func(h http.Header) { h.Set("Mcp-Method", "tools/list") }, errCodeHeaderMismatch},
 		{"method missing", func(h http.Header) { h.Del("Mcp-Method") }, errCodeHeaderMismatch},
@@ -363,27 +401,25 @@ func TestModernToolCallExecutes(t *testing.T) {
 	}
 }
 
-// TestModernPromptsShareDefinitions proves both eras serve the same prompts, so one cannot
-// advertise a prompt the other lacks.
+// TestModernPromptsShareDefinitions pins that the prompt registry serves the modern envelope:
+// one era means one definition, and the registry is what the prompts must come from.
 func TestModernPromptsShareDefinitions(t *testing.T) {
 	srv := newMCPServer(t)
 
-	envelope, _ := callModern(t, srv, "prompts/list", modernParams(t, ModernProtocolVersion, nil), nil)
-	modernPrompts := envelope["result"].(map[string]interface{})["prompts"].([]interface{})
-
-	legacyEnvelope, _ := callModern(t, srv, "prompts/list", nil, nil)
-	legacyPrompts := legacyEnvelope["result"].(map[string]interface{})["prompts"].([]interface{})
-
-	if len(modernPrompts) != len(legacyPrompts) {
-		t.Errorf("prompt counts diverge between eras: modern=%d legacy=%d",
-			len(modernPrompts), len(legacyPrompts))
+	envelope, status := callModern(t, srv, "prompts/list", modernParams(t, ModernProtocolVersion, nil), nil)
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got %d", status)
 	}
-	if len(modernPrompts) != 2 {
-		t.Errorf("expected 2 prompts, got %d", len(modernPrompts))
+	prompts, ok := envelope["result"].(map[string]interface{})["prompts"].([]interface{})
+	if !ok {
+		t.Fatalf("expected a prompts list, got %v", envelope["result"])
+	}
+	if len(prompts) != 2 {
+		t.Errorf("expected 2 prompts, got %d", len(prompts))
 	}
 }
 
-// TestStreamableHTTPPropagatesModernStatus is the end-to-end check that a modern protocol failure
+// TestStreamableHTTPPropagatesModernStatus is the end-to-end check that a protocol failure
 // surfaces as a real HTTP status through the transport, not a 200 with an error body.
 func TestStreamableHTTPPropagatesModernStatus(t *testing.T) {
 	srv := newMCPServer(t)
@@ -514,23 +550,5 @@ func TestNonCacheableResultsOmitCachingHints(t *testing.T) {
 				t.Errorf("%s must not carry cacheScope, got %v", tc.method, result["cacheScope"])
 			}
 		})
-	}
-}
-
-// TestLegacyResultsOmitCachingHints keeps the dual-era guarantee. Caching hints arrived with
-// 2026-07-28; an initialize-era client never asked for them and must not suddenly receive them.
-func TestLegacyResultsOmitCachingHints(t *testing.T) {
-	srv := newMCPServer(t)
-
-	envelope, status := callModern(t, srv, "tools/list", nil, nil)
-	if status != http.StatusOK {
-		t.Fatalf("expected 200, got %d", status)
-	}
-	result := envelope["result"].(map[string]interface{})
-	if _, present := result["ttlMs"]; present {
-		t.Error("legacy results must not carry ttlMs")
-	}
-	if _, present := result["cacheScope"]; present {
-		t.Error("legacy results must not carry cacheScope")
 	}
 }

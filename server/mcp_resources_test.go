@@ -17,12 +17,20 @@ func resourceServer(t *testing.T) *Server {
 	return srv
 }
 
-// callJSON dispatches a legacy-era request and returns the decoded result object.
+// callJSON dispatches a modern-era request and returns the decoded result object.
 func callJSON(t *testing.T, srv *Server, method string, params string) map[string]interface{} {
 	t.Helper()
-	req := &JSONRPCRequest{JSONRPC: "2.0", Method: method, ID: 1}
+	extra := map[string]interface{}{}
 	if params != "" {
-		req.Params = json.RawMessage(params)
+		if err := json.Unmarshal(json.RawMessage(params), &extra); err != nil {
+			t.Fatalf("invalid params %q: %v", params, err)
+		}
+	}
+	req := &JSONRPCRequest{
+		JSONRPC: "2.0",
+		Method:  method,
+		ID:      1,
+		Params:  modernParams(t, ModernProtocolVersion, extra),
 	}
 	var buf bytes.Buffer
 	srv.handleRequest(&buf, req)
@@ -236,13 +244,16 @@ func TestSubscriptionStreamDeliversLiveUpdates(t *testing.T) {
 	httpSrv := httptest.NewServer(http.HandlerFunc(srv.HandleStreamableHTTP))
 	defer httpSrv.Close()
 
-	body := `{"jsonrpc":"2.0","id":42,"method":"subscriptions/listen","params":{"notifications":{` +
+	body := `{"jsonrpc":"2.0","id":42,"method":"subscriptions/listen","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities + `":{}},"notifications":{` +
 		`"resourcesListChanged":true,"resourceSubscriptions":["nexwiki://article/live-page"]}}}`
 	req, err := http.NewRequest(http.MethodPost, httpSrv.URL, strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("NewRequest failed: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -367,8 +378,11 @@ func TestOverflowMarkerMapsOntoSubscriptionNotifications(t *testing.T) {
 func TestSubscriptionWithNothingHonoredClosesGracefully(t *testing.T) {
 	srv := resourceServer(t)
 
-	body := `{"jsonrpc":"2.0","id":9,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true}}}`
+	body := `{"jsonrpc":"2.0","id":9,"method":"subscriptions/listen","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities + `":{}},"notifications":{"toolsListChanged":true}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
+	req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
 	rec := httptest.NewRecorder()
 
 	srv.HandleStreamableHTTP(rec, req)

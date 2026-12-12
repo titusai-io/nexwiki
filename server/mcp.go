@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // JSONRPCRequest represents an incoming request in the JSON-RPC 2.0 format.
@@ -28,17 +27,11 @@ type JSONRPCRequest struct {
 	ID interface{} `json:"id,omitempty"`
 
 	// Headers carries the HTTP headers when the request arrived over Streamable HTTP, so the
-	// modern era can verify the mirrored metadata against the body, and so a legacy request can be
-	// attributed to the client name a sidecar forwards (see clientNameHeader). Nil on stdio.
+	// server can verify the mirrored metadata against the body, and so a request can be attributed
+	// to the client name a sidecar forwards (see clientNameHeader). Nil on stdio, which is how the
+	// two transports are told apart: stdio carries no headers, and its client identity travels in
+	// the request body like everything else.
 	Headers http.Header `json:"-"`
-	// IsModern records that the request opted into the per-request-metadata era, which decides
-	// whether protocol errors surface as HTTP failures or ride inside a 200 response.
-	IsModern bool `json:"-"`
-	// FromStdio records that the request arrived on the stdio transport, which is the only one
-	// where a legacy `initialize` handshake can be remembered: stdio is one process talking to one
-	// client, whereas HTTP is sessionless and caching a handshake there would attribute one
-	// client's writes to another. handleRequest serves both, so the distinction has to be carried.
-	FromStdio bool `json:"-"`
 }
 
 // UnmarshalJSON decodes one JSON-RPC request. JSON that is well formed but is not a single valid
@@ -264,7 +257,6 @@ func (s *StdioMCPServer) dispatch(line []byte) bool {
 		sendError(s.out, rejected.code, rejected.message, rejected.id)
 		return true
 	}
-	req.FromStdio = true
 	s.srv.handleRequest(s.out, &req)
 	return true
 }
@@ -310,48 +302,13 @@ func (s *StdioMCPServer) Serve() {
 	}
 }
 
-// handleRequest dispatches JSON-RPC requests to appropriate tool handlers.
-// supportedProtocolVersions lists the MCP protocol revisions this server implements, newest
-// first. NexWiki speaks the 2025 Streamable HTTP transport, so the newer revisions are the
-// honest default — previously the server always answered "2024-11-05" regardless of what the
-// client asked for, contradicting the transport it actually serves.
-var supportedProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
-
-// defaultProtocolVersion is returned when a client omits protocolVersion during initialize.
-const defaultProtocolVersion = "2025-06-18"
-
-// negotiateProtocolVersion echoes the client's requested protocol revision when this server
-// supports it, per the MCP spec's version-negotiation rule. When the request names a revision we
-// do not implement, the newest supported revision is returned instead so the client can decide
-// whether to proceed or disconnect.
-func negotiateProtocolVersion(params json.RawMessage) string {
-	if len(params) == 0 {
-		return defaultProtocolVersion
-	}
-
-	var initParams struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if err := json.Unmarshal(params, &initParams); err != nil || initParams.ProtocolVersion == "" {
-		return defaultProtocolVersion
-	}
-
-	for _, supported := range supportedProtocolVersions {
-		if initParams.ProtocolVersion == supported {
-			return initParams.ProtocolVersion
-		}
-	}
-
-	return defaultProtocolVersion
-}
-
 // handleRequest dispatches one JSON-RPC request and writes its envelope to w. It returns the
 // HTTP status the response should carry; stdio callers ignore it.
 //
-// NexWiki is dual-era. A request carrying per-request `_meta` protocol fields is served under the
-// 2026-07-28 revision (stateless, no handshake); anything else is served under the older
-// initialize-based revisions. Both eras share the tool registry and prompt definitions — only the
-// envelope, the required metadata, and the HTTP status mapping differ.
+// NexWiki serves a single protocol era: the 2026-07-28 revision, stateless with no handshake.
+// A request naming one of the retired initialize-based revisions — or the retired `initialize`
+// method itself — is answered -32022 listing the revision this server does implement; a request
+// carrying no era signal is answered as any malformed modern request is (-32602).
 func (srv *Server) handleRequest(w io.Writer, req *JSONRPCRequest) int {
 	// Notifications (requests without an ID) carry no response. Only one of them means anything to
 	// this server: on stdio there is no per-request stream to close, so notifications/cancelled is
@@ -363,93 +320,30 @@ func (srv *Server) handleRequest(w io.Writer, req *JSONRPCRequest) int {
 		return http.StatusAccepted
 	}
 
-	var result interface{}
-	var rpcErr *JSONRPCError
-
 	env := parseParamsEnvelope(req.Params)
 
-	// subscriptions/listen is answered before the era branch, mirroring HandleStreamableHTTP, which
-	// also lifts it out of dispatch. Both eras get the same answer here because the stdio loop is
-	// strictly request/response on one channel and cannot interleave notifications either way.
-	//
-	// Taking it out of the branch is what makes the modern era work at all. The method was
-	// *introduced* by the 2026-07-28 revision, but handleModernMethod has no case for it, so a
-	// modern client — the only kind that knows the method exists — was told "Method not found",
-	// while a legacy client got the graceful acknowledgment. Exactly backwards.
+	// The retired-era gate runs before any method is dispatched, subscriptions included: a client
+	// still speaking an initialize-based revision is told to upgrade, rather than served a
+	// plausible-looking answer under semantics this server no longer implements.
+	if rpcErr := rejectRetiredEra(req); rpcErr != nil {
+		return srv.writeResponse(w, req, nil, rpcErr)
+	}
+
+	// subscriptions/listen is answered here rather than by dispatchModern because its response *is*
+	// a stream. The method was introduced by the 2026-07-28 revision but has no case in
+	// handleModernMethod, so it is lifted out of dispatch — the stdio loop multiplexes the stream
+	// onto the same channel as responses, and the long-lived request still gets a correlated reply.
 	if req.Method == "subscriptions/listen" {
-		// Modern metadata is still validated first, so a malformed request fails the same way it
+		// The required metadata is validated first, so a malformed request fails the same way it
 		// would on any other method, and the same way it does over HTTP.
-		if isModernRequest(req.Headers, env) {
-			req.IsModern = true
-			if rpcErr := validateModernMeta(env); rpcErr != nil {
-				return srv.writeResponse(w, req, nil, rpcErr)
-			}
+		if rpcErr := validateModernMeta(env); rpcErr != nil {
+			return srv.writeResponse(w, req, nil, rpcErr)
 		}
 		srv.handleStdioSubscription(w, req, parseSubscriptionParams(req.Params))
 		return http.StatusOK
 	}
 
-	if isModernRequest(req.Headers, env) {
-		req.IsModern = true
-		result, rpcErr = srv.dispatchModern(req, env)
-		return srv.writeResponse(w, req, result, rpcErr)
-	}
-
-	switch req.Method {
-	case "ping":
-		// A utility of the initialize-based revisions, used by clients as a liveness probe. It was
-		// removed in 2026-07-28, so it stays out of the modern dispatcher and answers only here.
-		result = map[string]interface{}{}
-
-	case "initialize":
-		// Capture who is connecting, so their writes are attributable. Only on stdio — see
-		// JSONRPCRequest.FromStdio.
-		if req.FromStdio {
-			srv.rememberStdioClient(req.Params)
-		}
-		result = map[string]interface{}{
-			"protocolVersion": negotiateProtocolVersion(req.Params),
-			"capabilities":    legacyServerCapabilities(),
-			"serverInfo":      srv.implementation(),
-			// Connect-time hint surfaced by MCP clients as a system-prompt-style nudge, so
-			// the agent reaches for NexWiki as a second brain without explicit prompting.
-			"instructions": agentInstructions(),
-		}
-
-	case "tools/list":
-		result, rpcErr = listTools(env.Cursor)
-
-	case "tools/call":
-		// Legacy clients have no declaration channel for MRTR, so the reserved context member is
-		// inert here: stripping it before the handlers run keeps a forged context from activating
-		// the MRTR path, mirroring what the modern path does for clients that declared nothing.
-		result, rpcErr = srv.executeToolCall(withoutMRTRContext(req.Params), srv.resolveAgent(req, env))
-
-	case "prompts/list":
-		result, rpcErr = listPrompts(env.Cursor)
-
-	case "prompts/get":
-		result, rpcErr = srv.getPrompt(req.Params)
-
-	case "resources/list":
-		result, rpcErr = srv.listResources(env.Cursor)
-
-	case "resources/templates/list":
-		result, rpcErr = srv.listResourceTemplates(env.Cursor)
-
-	case "resources/read":
-		result, rpcErr = srv.readResource(req.Params)
-
-	case "completion/complete":
-		result, rpcErr = srv.complete(req.Params)
-
-	default:
-		rpcErr = &JSONRPCError{
-			Code:    -32601,
-			Message: fmt.Sprintf("Method not found: %s", req.Method),
-		}
-	}
-
+	result, rpcErr := srv.dispatchModern(req, env)
 	return srv.writeResponse(w, req, result, rpcErr)
 }
 
@@ -481,8 +375,9 @@ func (srv *Server) dispatchModern(req *JSONRPCRequest, env paramsEnvelope) (inte
 }
 
 // writeResponse marshals the JSON-RPC envelope and reports the HTTP status it should carry.
-// Legacy-era responses are always 200 (errors ride in the body); modern-era protocol failures
-// surface as real HTTP failures, which is how a dual-era client distinguishes the two.
+// Protocol failures surface as real HTTP failures (modernErrorStatus), never as a 200 carrying an
+// error body: with the initialize-based revisions retired, that mapping is the whole of the
+// transport's error contract.
 func (srv *Server) writeResponse(w io.Writer, req *JSONRPCRequest, result interface{}, rpcErr *JSONRPCError) int {
 	var resp JSONRPCResponse
 	resp.JSONRPC = "2.0"
@@ -491,9 +386,7 @@ func (srv *Server) writeResponse(w io.Writer, req *JSONRPCRequest, result interf
 	status := http.StatusOK
 	if rpcErr != nil {
 		resp.Error = rpcErr
-		if req.IsModern {
-			status = modernErrorStatus(rpcErr)
-		}
+		status = modernErrorStatus(rpcErr)
 	} else {
 		resp.Result = result
 	}
@@ -770,8 +663,11 @@ func sendError(w io.Writer, code int, msg string, id interface{}) {
 // registers the route.
 const MCPEndpointPath = "/api/mcp"
 
-// HandleStreamableHTTP implements the Streamable HTTP transport (2025 Spec)
-// supporting GET (initiating SSE stream) and POST (synchronous JSON-RPC).
+// HandleStreamableHTTP implements the Streamable HTTP transport of the 2026-07-28 revision:
+// POST carries synchronous JSON-RPC, and the response to a subscriptions/listen request is an SSE
+// stream. There is no standalone GET stream — the initialize-based revisions defined one for
+// server-initiated messages, and this server no longer serves those revisions — so every method
+// other than POST is answered 405, which is also what the revision requires of DELETE.
 //
 // It must only be served behind EnableCORS, as main.go mounts it. Every MCP tool — including
 // delete_wiki_article and export_okf_bundle — is reachable here with no authentication, so an
@@ -780,79 +676,6 @@ const MCPEndpointPath = "/api/mcp"
 // origins before the handler runs, so a second copy here could never take effect.
 func (srv *Server) HandleStreamableHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
-	case http.MethodGet:
-		// Verify accept header supports text/event-stream
-		accept := r.Header.Get("Accept")
-		if accept != "" && !strings.Contains(accept, "text/event-stream") {
-			http.Error(w, "Accept header must support text/event-stream", http.StatusNotAcceptable)
-			return
-		}
-
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		// Tells reverse proxies (nginx especially) not to buffer the stream, which would
-		// otherwise hold events until the buffer fills and defeat the point of SSE.
-		w.Header().Set("X-Accel-Buffering", "no")
-
-		// Priming comment to flush connection
-		_, _ = fmt.Fprint(w, ": keepalive\n\n")
-		flusher.Flush()
-
-		// This is the standalone stream the initialize-based revisions define for server-initiated
-		// messages, and it is where a legacy client listens for notifications/resources/list_changed.
-		// It used to carry nothing but keep-alives, which made the listChanged capability those
-		// clients are told about a promise with no delivery channel behind it. The 2026-07-28
-		// revision replaced this stream with subscriptions/listen, so nothing modern is served here
-		// — note the absence of a subscriptionId, which is a modern-era field.
-		var updates chan WikiUpdate
-		if srv.EventBus != nil {
-			updates = srv.EventBus.SubscribeWikiUpdates()
-			defer srv.EventBus.UnsubscribeWikiUpdates(updates)
-		}
-
-		// Keep stream open with periodic keepalives
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-
-		notify := r.Context().Done()
-		for {
-			select {
-			case <-notify:
-				return
-			case <-srv.shutdownSignal():
-				return // let the process shut down instead of holding the connection open
-			case update, ok := <-updates:
-				if !ok {
-					return
-				}
-				// An edit changes a document's contents; only a create or delete changes which
-				// documents exist, and the list is what this notification is about.
-				if update.Type != "article-added" && update.Type != "article-removed" {
-					continue
-				}
-				payload, err := json.Marshal(map[string]interface{}{
-					"jsonrpc": "2.0",
-					"method":  "notifications/resources/list_changed",
-				})
-				if err != nil {
-					continue
-				}
-				if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-					return
-				}
-				flusher.Flush()
-			case <-ticker.C:
-				_, _ = fmt.Fprint(w, ": keepalive\n\n")
-				flusher.Flush()
-			}
-		}
 	case http.MethodPost:
 		// Read body
 		body, err := io.ReadAll(r.Body)
@@ -869,43 +692,43 @@ func (srv *Server) HandleStreamableHTTP(w http.ResponseWriter, r *http.Request) 
 
 		req, rejected := decodeRequest(body)
 		if rejected != nil {
-			// 400 on either era, for -32600 as for -32700. The era is read from a valid request's
-			// params, so a message rejected here has none; and 400 is both what the transport
-			// requires for input the server cannot accept and what the modern era uses for its
-			// own protocol failures.
+			// 400 for -32600 as for -32700. A message rejected here has no era to read, and 400
+			// is both what the transport requires for input the server cannot accept and what the
+			// protocol uses for its own input failures.
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			sendError(w, rejected.code, rejected.message, rejected.id)
 			return
 		}
 
-		// Hand the transport context to the dispatcher: the modern era verifies the mirrored
-		// HTTP headers against the body, and reports protocol failures as HTTP status codes.
+		// Hand the transport context to the dispatcher: the mirrored HTTP headers are verified
+		// against the body, and protocol failures are reported as HTTP status codes.
 		req.Headers = r.Header
 		env := parseParamsEnvelope(req.Params)
-		req.IsModern = isModernRequest(req.Headers, env)
 
 		// subscriptions/listen is intercepted before dispatch because its response *is* a stream:
-		// it stays open delivering notifications rather than producing one buffered body. Modern
-		// metadata is still validated first so a bad request fails the same way it would elsewhere.
+		// it stays open delivering notifications rather than producing one buffered body.
 		if req.Method == "subscriptions/listen" && req.ID != nil {
-			if req.IsModern {
-				if rpcErr := validateModernMeta(env); rpcErr != nil {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(modernErrorStatus(rpcErr))
-					var out bytes.Buffer
-					srv.writeResponse(&out, &req, nil, rpcErr)
-					_, _ = w.Write(out.Bytes())
-					return
-				}
-				if rpcErr := validateModernHeaders(req.Headers, req.Method, env); rpcErr != nil {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(modernErrorStatus(rpcErr))
-					var out bytes.Buffer
-					srv.writeResponse(&out, &req, nil, rpcErr)
-					_, _ = w.Write(out.Bytes())
-					return
-				}
+			// A rejected subscription fails exactly like a rejected request: the HTTP status and
+			// the JSON-RPC error together.
+			refuse := func(rpcErr *JSONRPCError) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(modernErrorStatus(rpcErr))
+				var out bytes.Buffer
+				srv.writeResponse(&out, &req, nil, rpcErr)
+				_, _ = w.Write(out.Bytes())
+			}
+			if rpcErr := rejectRetiredEra(&req); rpcErr != nil {
+				refuse(rpcErr)
+				return
+			}
+			if rpcErr := validateModernMeta(env); rpcErr != nil {
+				refuse(rpcErr)
+				return
+			}
+			if rpcErr := validateModernHeaders(req.Headers, req.Method, env); rpcErr != nil {
+				refuse(rpcErr)
+				return
 			}
 			srv.streamSubscription(w, r, &req, parseSubscriptionParams(req.Params).honored())
 			return

@@ -375,38 +375,22 @@ func TestWikiHealthStaysSynchronousWithoutTheDeclaration(t *testing.T) {
 	}
 }
 
-// TestTasksLegacyEraUnchanged pins that the extension did not leak into the initialize-based
-// era: tasks/* answers Method not found there, as it did before, and a legacy tools/call runs
-// wiki_health synchronously. Legacy clients never declare extensions, so this is the whole of
-// the legacy contract — noted, not fixed.
-func TestTasksLegacyEraUnchanged(t *testing.T) {
+// TestTasksRetiredEraRequests pins the retirement side of the extension: with the initialize-based
+// era gone there is no surface where tasks/* answers Method not found — a request that carries no
+// era signal is malformed for tasks/* exactly like any other method.
+func TestTasksRetiredEraRequests(t *testing.T) {
 	srv := conformanceServer(t)
 
 	for _, method := range []string{"tasks/get", "tasks/update", "tasks/cancel"} {
-		envelope := callJSON(t, srv, method, `{"taskId":"deadbeef"}`)
+		envelope, _ := callModern(t, srv, method, json.RawMessage(`{"taskId":"deadbeef"}`), nil)
 		errObj, isErr := envelope["error"].(map[string]interface{})
 		if !isErr {
-			t.Errorf("legacy %s returned a result; the legacy era has no tasks methods: %v", method, envelope)
+			t.Errorf("%s without an era signal returned a result: %v", method, envelope)
 			continue
 		}
-		if int(errObj["code"].(float64)) != errCodeMethodNotFound {
-			t.Errorf("legacy %s: error code = %v, want %d", method, errObj["code"], errCodeMethodNotFound)
+		if int(errObj["code"].(float64)) != errCodeInvalidParams {
+			t.Errorf("%s without an era signal: error code = %v, want %d", method, errObj["code"], errCodeInvalidParams)
 		}
-	}
-
-	envelope := callJSON(t, srv, "tools/call", `{"name":"wiki_health","arguments":{}}`)
-	if errObj, isErr := envelope["error"]; isErr {
-		t.Fatalf("legacy tools/call errored: %#v", errObj)
-	}
-	result, ok := envelope["result"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("legacy result is %T, want an object", envelope["result"])
-	}
-	if _, present := result["taskId"]; present {
-		t.Error("legacy tools/call returned a task; the legacy era is unchanged by design")
-	}
-	if _, present := result["content"]; !present {
-		t.Error("legacy tools/call wiki_health no longer returns the synchronous result")
 	}
 }
 

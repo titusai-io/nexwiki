@@ -42,10 +42,6 @@ type Server struct {
 	// provenance.go.
 	AgentName string
 
-	// stdioClient holds the identity from a legacy `initialize` on the stdio connection, which is
-	// the only transport where a handshake can be attributed for the life of a connection.
-	stdioClient agentIdentity
-
 	// stdioOut is the serialized stdout channel for the stdio transport, set by StartMCPServer.
 	// Subscription goroutines and the request loop both write through it so their lines cannot
 	// interleave. Nil when no stdio loop is running — a subscription then closes immediately

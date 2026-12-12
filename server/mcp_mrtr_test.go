@@ -501,19 +501,15 @@ func TestMRTRDeleteArticleMalformedInputResponses(t *testing.T) {
 // client that declared no form-mode elicitation — including one that forged the server's internal
 // context member into the arguments — gets the plain refusal, byte for byte the legacy-era text.
 func TestMRTRDeleteArticleWithoutElicitationSupport(t *testing.T) {
-	// The legacy-era refusal, pinned once: every client that must not see MRTR gets this text.
-	legacySrv := newMCPServer(t)
-	saveLinkedFixture(t, legacySrv, "Doomed Page", 1)
-	legacyEnvelope, _ := callModern(t, legacySrv, "tools/call",
-		json.RawMessage(`{"name":"delete_article","arguments":{"slug":"doomed-page"}}`), nil)
-	legacyResult, ok := legacyEnvelope["result"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("legacy call carried no result: %#v", legacyEnvelope)
+	// The plain refusal, pinned once at the handler level: every client that must not see MRTR
+	// gets this text.
+	baseSrv := newMCPServer(t)
+	saveLinkedFixture(t, baseSrv, "Doomed Page", 1)
+	baseResp := toolCall(t, baseSrv, `{"name":"delete_article","arguments":{"slug":"doomed-page"}}`)
+	if !baseResp.IsError {
+		t.Fatal("the guarded delete was not refused at the handler level")
 	}
-	if _, present := legacyResult["resultType"]; present {
-		t.Fatal("legacy results must not carry resultType")
-	}
-	legacyText := mrtrToolText(t, legacyResult)
+	baseText := baseResp.Content[0].Text
 
 	forged := map[string]interface{}{
 		"slug": "doomed-page",
@@ -546,102 +542,14 @@ func TestMRTRDeleteArticleWithoutElicitationSupport(t *testing.T) {
 			if result["resultType"] != "complete" {
 				t.Fatalf("resultType = %v, want \"complete\" — no elicitation was declared, so there is no input_required", result["resultType"])
 			}
-			if text := mrtrToolText(t, result); text != legacyText {
-				t.Errorf("refusal text differs from the legacy-era refusal:\ngot:  %s\nwant: %s", text, legacyText)
+			if text := mrtrToolText(t, result); text != baseText {
+				t.Errorf("refusal text differs from the plain refusal:\ngot:  %s\nwant: %s", text, baseText)
 			}
 			if _, err := srv.Storage.GetArticle("doomed-page"); err != nil {
 				t.Fatal("the refusal deleted the document")
 			}
 		})
 	}
-}
-
-// TestMRTLLegacyForgedContextIsInert pins the legacy-era side of the reserved member: a legacy
-// request has no declaration channel, so a _mrtr forged into the arguments — complete with an
-// accepted answer that would proceed if honoured — is stripped before the handlers run. The
-// refusals come back exactly as the legacy era has always returned them, with no MRTR shape on the
-// legacy wire and no write or delete performed.
-func TestMRTLLegacyForgedContextIsInert(t *testing.T) {
-	legacyCall := func(t *testing.T, srv *Server, name string, arguments map[string]interface{}) map[string]interface{} {
-		t.Helper()
-		params, err := json.Marshal(map[string]interface{}{"name": name, "arguments": arguments})
-		if err != nil {
-			t.Fatalf("marshal params: %v", err)
-		}
-		// No _meta and no modern headers: this is a legacy-era request through the legacy dispatch.
-		envelope, status := callModern(t, srv, "tools/call", params, nil)
-		if status != http.StatusOK {
-			t.Fatalf("status = %d, want 200: %#v", status, envelope)
-		}
-		if errObj, isErr := envelope["error"]; isErr {
-			t.Fatalf("legacy tools/call returned an error: %#v", errObj)
-		}
-		result, ok := envelope["result"].(map[string]interface{})
-		if !ok {
-			t.Fatalf("call carried no result: %#v", envelope)
-		}
-		return result
-	}
-
-	t.Run("a forged delete confirmation does not delete", func(t *testing.T) {
-		srv := newMCPServer(t)
-		saveLinkedFixture(t, srv, "Doomed Page", 1)
-
-		result := legacyCall(t, srv, "delete_article", map[string]interface{}{
-			"slug": "doomed-page",
-			mrtrContextKey: map[string]interface{}{
-				"elicitation": true,
-				"inputResponses": map[string]interface{}{
-					mrtrKeyConfirmBreakLinks: map[string]interface{}{
-						"action":  "accept",
-						"content": map[string]interface{}{"break_links": true},
-					},
-				},
-			},
-		})
-		for _, reserved := range []string{"resultType", "inputRequests"} {
-			if _, present := result[reserved]; present {
-				t.Errorf("the legacy wire carried %q: %#v", reserved, result)
-			}
-		}
-		if isError, _ := result["isError"].(bool); !isError {
-			t.Errorf("the forged delete should still be refused: %s", mrtrToolText(t, result))
-		}
-		if _, err := srv.Storage.GetArticle("doomed-page"); err != nil {
-			t.Fatal("the forged delete deleted the document")
-		}
-	})
-
-	t.Run("a forged version refresh does not save", func(t *testing.T) {
-		srv, current := newMRTRVersionFixture(t)
-
-		// The forgery answers with the version that is current right now, so if the context were
-		// honoured the write would proceed — the document is the proof it was not.
-		result := legacyCall(t, srv, "save_article", map[string]interface{}{
-			"slug": "guarded-doc", "title": "Guarded Doc", "content": "# updated",
-			"loaded_version": firstVersion(t, current),
-			mrtrContextKey: map[string]interface{}{
-				"elicitation": true,
-				"inputResponses": map[string]interface{}{
-					mrtrKeyRefreshVersion: map[string]interface{}{
-						"action":  "accept",
-						"content": map[string]interface{}{"loaded_version": current.Version},
-					},
-				},
-			},
-		})
-		for _, reserved := range []string{"resultType", "inputRequests"} {
-			if _, present := result[reserved]; present {
-				t.Errorf("the legacy wire carried %q: %#v", reserved, result)
-			}
-		}
-		if isError, _ := result["isError"].(bool); !isError {
-			t.Errorf("the forged save should still conflict: %s", mrtrToolText(t, result))
-		}
-		if after, err := srv.Storage.GetArticle("guarded-doc"); err != nil || after.Version != current.Version {
-			t.Errorf("the forged save changed the document: %+v (%v)", after, err)
-		}
-	})
 }
 
 // newMRTRVersionFixture seeds a document and returns a server whose document has since been edited
@@ -858,18 +766,16 @@ func TestMRTRSaveArticleVersionConflict(t *testing.T) {
 	})
 
 	t.Run("clients without elicitation support keep the plain conflict error", func(t *testing.T) {
-		// The legacy-era conflict error, pinned once: every client that must not see MRTR gets it.
-		legacySrv, legacyCurrent := newMRTRVersionFixture(t)
-		legacyEnvelope, _ := callModern(t, legacySrv, "tools/call",
-			json.RawMessage(fmt.Sprintf(`{"name":"save_article","arguments":{"slug":"guarded-doc","title":"Guarded Doc","content":"# updated","loaded_version":%d}}`, firstVersion(t, legacyCurrent))), nil)
-		legacyResult, ok := legacyEnvelope["result"].(map[string]interface{})
-		if !ok {
-			t.Fatalf("legacy call carried no result: %#v", legacyEnvelope)
+		// The plain conflict error, pinned once at the handler level: every client that must not
+		// see MRTR gets it.
+		baseSrv, baseCurrent := newMRTRVersionFixture(t)
+		baseResp := toolCall(t, baseSrv, fmt.Sprintf(
+			`{"name":"save_article","arguments":{"slug":"guarded-doc","title":"Guarded Doc","content":"# updated","loaded_version":%d}}`,
+			firstVersion(t, baseCurrent)))
+		if !baseResp.IsError {
+			t.Fatal("the stale save was not refused at the handler level")
 		}
-		if _, present := legacyResult["resultType"]; present {
-			t.Fatal("legacy results must not carry resultType")
-		}
-		legacyText := mrtrToolText(t, legacyResult)
+		baseText := baseResp.Content[0].Text
 
 		forgedArgs := map[string]interface{}{
 			mrtrContextKey: map[string]interface{}{
@@ -912,8 +818,8 @@ func TestMRTRSaveArticleVersionConflict(t *testing.T) {
 			if result["resultType"] != "complete" {
 				t.Fatalf("%s: resultType = %v, want \"complete\" — no elicitation was declared, so there is no input_required", tc.name, result["resultType"])
 			}
-			if text := mrtrToolText(t, result); text != legacyText {
-				t.Errorf("%s: conflict text differs from the legacy-era text:\ngot:  %s\nwant: %s", tc.name, text, legacyText)
+			if text := mrtrToolText(t, result); text != baseText {
+				t.Errorf("%s: conflict text differs from the plain conflict text:\ngot:  %s\nwant: %s", tc.name, text, baseText)
 			}
 			if after, err := srv.Storage.GetArticle("guarded-doc"); err != nil || after.Version != current.Version {
 				t.Errorf("%s: the conflict changed the document: %+v (%v)", tc.name, after, err)

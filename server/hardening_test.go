@@ -151,27 +151,60 @@ func TestRequestBodyLimitPerRoute(t *testing.T) {
 	}
 }
 
-// TestNegotiateProtocolVersion verifies the server echoes a supported client protocol revision
-// instead of always answering with the hardcoded 2024-11-05.
-func TestNegotiateProtocolVersion(t *testing.T) {
+// TestInitializeRevisionRejection pins what the retired handshake now gets: whatever revision it
+// names — or fails to name — the answer is the same -32022 UnsupportedProtocolVersion, with the
+// requested revision echoed in the error data so the client can retry with a supported one.
+// (The successor to the era's version-negotiation table: there is nothing left to negotiate.)
+func TestInitializeRevisionRejection(t *testing.T) {
+	srv := newMCPServer(t)
+
 	tests := []struct {
-		name   string
-		params string
-		want   string
+		name          string
+		params        string
+		wantRequested string
+		wantOmitted   bool
 	}{
-		{"echoes a supported revision", `{"protocolVersion":"2025-03-26"}`, "2025-03-26"},
-		{"echoes the legacy revision", `{"protocolVersion":"2024-11-05"}`, "2024-11-05"},
-		{"falls back for an unknown revision", `{"protocolVersion":"1999-01-01"}`, defaultProtocolVersion},
-		{"falls back when omitted", `{}`, defaultProtocolVersion},
-		{"falls back with no params", ``, defaultProtocolVersion},
+		{"retired revision", `{"protocolVersion":"2025-03-26"}`, "2025-03-26", false},
+		{"oldest revision", `{"protocolVersion":"2024-11-05"}`, "2024-11-05", false},
+		{"unknown revision", `{"protocolVersion":"1999-01-01"}`, "1999-01-01", false},
+		{"version omitted", `{}`, "", true},
+		{"no params", ``, "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := negotiateProtocolVersion(json.RawMessage(tc.params)); got != tc.want {
-				t.Errorf("negotiateProtocolVersion(%s) = %q, want %q", tc.params, got, tc.want)
+			req := &JSONRPCRequest{JSONRPC: "2.0", Method: "initialize", ID: 1}
+			if tc.params != "" {
+				req.Params = json.RawMessage(tc.params)
+			}
+			var buf bytes.Buffer
+			status := srv.handleRequest(&buf, req)
+			if status != http.StatusBadRequest {
+				t.Fatalf("retired initialize must be HTTP 400, got %d", status)
+			}
+			envelope := errorCodeEnvelope(t, buf.Bytes())
+			if code := errorCode(t, envelope); code != errCodeUnsupportedProtocolVersion {
+				t.Errorf("expected code %d, got %d", errCodeUnsupportedProtocolVersion, code)
+			}
+			data := envelope["error"].(map[string]interface{})["data"].(map[string]interface{})
+			if tc.wantOmitted {
+				if _, present := data["requested"]; present {
+					t.Errorf("no requested version should be reported, got %v", data["requested"])
+				}
+			} else if data["requested"] != tc.wantRequested {
+				t.Errorf("error data should echo the requested version, got %v", data["requested"])
 			}
 		})
 	}
+}
+
+// errorCodeEnvelope decodes a JSON-RPC error envelope from raw response bytes.
+func errorCodeEnvelope(t *testing.T, raw []byte) map[string]interface{} {
+	t.Helper()
+	var envelope map[string]interface{}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("invalid JSON response: %v\n%s", err, string(raw))
+	}
+	return envelope
 }
 
 // TestApplyArticleEditPreservesTagsWhenNil pins the pointer semantics that keep a caller which
@@ -248,12 +281,15 @@ func TestMCPEndpointReturns413ForOversizedBody(t *testing.T) {
 
 	// A well-formed request of normal size still works, and genuinely malformed JSON still gets
 	// the JSON-RPC parse error rather than being swept into the size path.
-	req2 := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req2 := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{`+modernMeta+`}}`))
 	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+	req2.Header.Set("Mcp-Method", "tools/list")
 	w2 := httptest.NewRecorder()
 	handler.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusOK {
-		t.Errorf("normal MCP request: expected 200, got %d", w2.Code)
+		t.Errorf("normal MCP request: expected 200, got %d (%s)", w2.Code, strings.TrimSpace(w2.Body.String()))
 	}
 
 	req3 := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(`{not json`))
