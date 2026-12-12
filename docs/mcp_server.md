@@ -13,34 +13,36 @@ The NexWiki MCP server supports two primary transport layers:
 1. **Stdio (Standard Input/Output) [JSON-RPC 2.0]**: Typically used for local server-agent processes. The agent runs the NexWiki binary or spins up the Docker container directly, piping JSON-RPC 2.0 messages via standard input/output.
 2. **Streamable HTTP**: A modern, networked connection over HTTP at `/api/mcp`, the official successor to the deprecated HTTP+SSE transport. POST carries every JSON-RPC message.
 
-### 🕰️ Protocol Revisions: NexWiki is Dual-Era
+### 🕰️ Protocol Revisions: 2026-07-28 Only
 
-The MCP specification changed shape in revision **`2026-07-28`**. NexWiki implements **both eras on the same endpoint** and picks per request, so old and new clients work side by side with no configuration.
+The MCP specification changed shape in revision **`2026-07-28`**: no `initialize` handshake, no sessions, protocol version and client capabilities carried in `_meta` on every request, and results wrapped with a `resultType`. NexWiki implements **that revision only**. The older initialize-based revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`) are retired: the handshake, the legacy `ping`, the standalone `GET` SSE stream, and the legacy capability set are gone.
 
-| | **Modern** (`2026-07-28`) | **Legacy** (`2025-06-18` and earlier) |
-|---|---|---|
-| Handshake | None — stateless | `initialize` |
-| Protocol version | `_meta` on **every** request | negotiated once at `initialize` |
-| Sessions | None (`Mcp-Session-Id` ignored) | connection-scoped |
-| Discovery | `server/discover` | `initialize` result |
-| Results | carry `resultType: "complete"` | bare result object |
-| Result caching | `ttlMs` + `cacheScope` on cacheable results | not available |
-| Protocol errors | real HTTP status (`400`/`404`) | `200` with an error body |
-| Change notifications | `subscriptions/listen` stream | standalone `GET` SSE stream |
-| `resources.subscribe` capability | ✅ advertised | ❌ not advertised — see below |
-| `ping` | ❌ removed by the revision | ✅ answered |
-| Pagination | ✅ `cursor` / `nextCursor` | ✅ `cursor` / `nextCursor` |
-| Completion | ✅ `completion/complete` | ✅ `completion/complete` |
+| | What the revision gives you |
+|---|---|
+| Handshake | None — stateless |
+| Protocol version | `_meta` on **every** request |
+| Sessions | None (`Mcp-Session-Id` ignored, never minted) |
+| Discovery | `server/discover` |
+| Results | carry `resultType: "complete"` |
+| Result caching | `ttlMs` + `cacheScope` on cacheable results |
+| Protocol errors | real HTTP status (`400`/`404`) |
+| Change notifications | `subscriptions/listen` stream |
+| Guarded refusals & long calls | MRTR forms and background tasks — see [Extensions, MRTR, and Tasks](#-extensions-mrtr-and-tasks) |
 
-**How NexWiki decides:** a request is modern if its `params._meta` carries `io.modelcontextprotocol/protocolVersion`, **or** — over HTTP, where the field is mirrored and required — if the `MCP-Protocol-Version` header names a revision NexWiki implements as modern. Anything else takes the legacy path.
+**How a retired client is told to upgrade.** A request naming a retired revision — in `params._meta` or in the mirrored `MCP-Protocol-Version` header — or calling `initialize` is rejected with `-32022 UnsupportedProtocolVersion` (HTTP `400`): `data.supported` lists the revision this server implements and `data.requested` echoes what was asked for. A request carrying **no** era signal is answered `-32602` as malformed, like any request missing a required field. An unknown method answers `-32601` (HTTP `404`).
 
-That second signal matters. A modern client whose body is missing the required `_meta` used to fall through to the legacy switch and get a plausible-looking legacy answer with no hint that anything was wrong. It is now recognised as modern and rejected as malformed (`-32602`), which is what the specification requires.
+| Request | Answer |
+|---|---|
+| `initialize` | `-32022` (`400`) |
+| Retired revision in `_meta` or `MCP-Protocol-Version` | `-32022` (`400`) |
+| No era signal | `-32602` (`400`) |
+| `GET` / `DELETE` on `/api/mcp` | `405` |
+| Unknown method | `-32601` (`404`) |
+| `notifications/initialized` | accepted and ignored (`202`) |
 
-Both eras share the same 7 tools and the same 2 prompts — only the envelope differs.
+#### Per-request requirements
 
-#### Modern-era requirements
-
-A modern request **must** carry per-request metadata:
+Every request **must** carry per-request metadata:
 
 ```json
 {
@@ -70,9 +72,10 @@ Over HTTP it must also mirror those fields into headers, which NexWiki validates
 | Code | Name | HTTP | Raised when |
 |---|---|---|---|
 | `-32020` | `HeaderMismatch` | `400` | a mirrored header disagrees with the body, or is missing |
-| `-32022` | `UnsupportedProtocolVersion` | `400` | the requested revision is not implemented; `data.supported` lists what is |
-| `-32602` | `InvalidParams` | `400` | a required `_meta` field is missing, a prompt name or argument is wrong, a resource does not exist, or a pagination cursor is not one this server issued |
-| `-32601` | `MethodNotFound` | `404` | unknown method (the `404` is how a dual-era client tells a modern server from a legacy one) |
+| `-32021` | `MissingClientCapability` | `400` | a `tasks/*` method from a client that did not declare the tasks extension; `data.requiredCapabilities` names it |
+| `-32022` | `UnsupportedProtocolVersion` | `400` | `initialize` was called or a retired revision was named; `data.supported` lists what is implemented, `data.requested` echoes what was asked for |
+| `-32602` | `InvalidParams` | `400` | a required `_meta` field is missing (including a request carrying no era signal at all), a prompt name or argument is wrong, a resource or task id does not exist, or a pagination cursor is not one this server issued |
+| `-32601` | `MethodNotFound` | `404` | unknown method |
 
 > **`-32602`, not `-32601`, for an unknown prompt or resource.** The method exists and was found; it is the *name* that is wrong. The distinction is not academic here: `-32601` is required to surface as HTTP `404`, so returning it for a typo'd prompt name made the MCP endpoint itself look like it had disappeared.
 
@@ -90,23 +93,24 @@ curl -X POST http://localhost:5808/api/mcp \
         "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-**Capabilities are declared per era, because the same word promises a different method in each.**
+A capability is a promise, so every entry claims a feature this server genuinely serves:
 
-| Capability | Modern (`server/discover`) | Legacy (`initialize`) |
-|---|---|---|
-| `tools` | `{}` | `{}` |
-| `prompts` | `{}` | `{}` |
-| `completions` | `{}` | `{}` |
-| `resources.listChanged` | ✅ | ✅ |
-| `resources.subscribe` | ✅ | ❌ |
+| Capability | What it advertises |
+|---|---|
+| `tools` | `{}` — bare, see below |
+| `prompts` | `{}` — bare |
+| `completions` | `{}` |
+| `resources.listChanged` | ✅ |
+| `resources.subscribe` | ✅ — honoured as `resourceSubscriptions` on a `subscriptions/listen` stream |
+| `extensions` | `io.github.titusai-io/nexwiki-okf` and `io.modelcontextprotocol/tasks` — see [Extensions, MRTR, and Tasks](#-extensions-mrtr-and-tasks) |
 
-`resources.subscribe` is the reason for the split. In the modern revision it means the server honours `resourceSubscriptions` on a `subscriptions/listen` stream, which NexWiki does. In the initialize-based revisions it means the server implements the `resources/subscribe` **RPC** — a method the 2026-07-28 revision replaced and that NexWiki deliberately does not implement. Advertising one capability set to both eras therefore pointed legacy clients at a method that answers `-32601`. A capability is a promise, so each era is told only what is true for it.
+In the `2026-07-28` revision `resources.subscribe` means the server honours `resourceSubscriptions` on a `subscriptions/listen` stream, which NexWiki does. The retired initialize-based revisions read the same word as the `resources/subscribe` RPC — a method the revision replaced and that NexWiki does not implement.
 
-`tools` and `prompts` stay bare in both: the registry is compiled into the binary and cannot change while the process runs, so claiming `listChanged` would promise a notification that can never arrive.
+`tools` and `prompts` stay bare: the registry is compiled into the binary and cannot change while the process runs, so claiming `listChanged` would promise a notification that can never arrive.
 
-> The `Mcp-Session-Id` header was removed by the 2026-07-28 revision; NexWiki ignores it and never mints one. The standalone `GET` SSE stream is kept for legacy-era clients, and is where they receive `notifications/resources/list_changed`.
+> The `Mcp-Session-Id` header was removed by the 2026-07-28 revision; NexWiki ignores it and never mints one. The standalone `GET` SSE stream is gone — `GET` and `DELETE` on `/api/mcp` answer `405` — and `subscriptions/listen` is where a client receives `notifications/resources/list_changed`.
 
-#### Result caching (modern era only)
+#### Result caching
 
 The `2026-07-28` revision lets a server tell clients how long a result stays fresh, so an agent stops re-fetching a tool list that cannot change. NexWiki attaches two fields to every cacheable `resultType: "complete"` result:
 
@@ -126,20 +130,26 @@ The `2026-07-28` revision lets a server tell clients how long a result stays fre
 
 Caching and notifications are complementary. NexWiki advertises `listChanged` and `subscribe`, so a client holding a [`subscriptions/listen`](#-resources---mention-a-wiki-page) stream is told the moment an article changes, which invalidates a cached entry long before its 30-second TTL runs out. A client that does not subscribe still stays correct — it just re-fetches on the TTL instead.
 
-> ⚠️ **These fields are mandatory, not advisory.** A conformant client validates a list result against a schema in which `ttlMs` and `cacheScope` are **required**, so omitting them rejects the entire response. The failure looks confusing from the outside: the client connects, reports the server healthy, and then lists zero tools. Legacy-era results correctly carry neither field.
+> ⚠️ **These fields are mandatory, not advisory.** A conformant client validates a list result against a schema in which `ttlMs` and `cacheScope` are **required**, so omitting them rejects the entire response. The failure looks confusing from the outside: the client connects, reports the server healthy, and then lists zero tools.
 
 #### Pagination
 
-The four list operations the specification paginates — `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list` — accept a `cursor` and return a `nextCursor` when more results remain. Both eras support it.
+The four list operations the specification paginates — `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list` — accept a `cursor` and return a `nextCursor` when more results remain.
 
 ```bash
 # first page
 curl -s -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}}' | jq '.result.nextCursor'
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: resources/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}' | jq '.result.nextCursor'
 
 # follow it
 curl -s -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{"cursor":"bmV4d2lraToxMDA"}}'
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: resources/list" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{"cursor":"bmV4d2lraToxMDA","_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Only `resources/list` realistically pages: the tool, prompt, and template sets are compiled in and fit one page, while a knowledge base is unbounded. That last point is why this exists — `resources/list` used to project **every** document into a single response, and on stdio that response has to fit on one 8 MB line.
@@ -151,15 +161,18 @@ Only `resources/list` realistically pages: the tool, prompt, and template sets a
 
 #### Argument completion
 
-`completion/complete` suggests values as a user fills in an argument, the way an IDE completes code. NexWiki advertises the `completions` capability in both eras.
+`completion/complete` suggests values as a user fills in an argument, the way an IDE completes code. NexWiki advertises the `completions` capability.
 
 **This is what makes `@`-mentioning a page practical.** The `nexwiki://article/{slug}` template lets a client build a URI for a slug it already knows — completion is how it *discovers* one without paging the whole resource list.
 
 ```bash
 curl -s -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: completion/complete" \
   -d '{"jsonrpc":"2.0","id":1,"method":"completion/complete","params":{
         "ref":{"type":"ref/resource","uri":"nexwiki://article/{slug}"},
-        "argument":{"name":"slug","value":"blev"}}}' | jq .result.completion
+        "argument":{"name":"slug","value":"blev"},
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                 "io.modelcontextprotocol/clientCapabilities":{}}}}' | jq .result.completion
 # → { "values": ["bleve-decision", ...], "total": 2, "hasMore": false }
 ```
 
@@ -234,6 +247,63 @@ Three properties hold across all of them:
 >
 > The structured payload also echoes the applied facets (`type`, `tags`, `status`, `memory_kind`, `include_archived`), so an agent can tell "no such knowledge" from "my filter excluded it" without re-reading the prose.
 
+## 🧩 Extensions, MRTR, and Tasks
+
+The `2026-07-28` revision also introduced three features NexWiki serves: the **extensions framework**, **Multi Round-Trip Requests (MRTR)**, and the **tasks extension**. All three are opt-in per request and stateless — a client that declares nothing gets core behavior, byte-identically.
+
+### Extensions — negotiated per request
+
+A client opts into an extension by declaring it in the request's `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions`; the server advertises what it serves in `server/discover`'s `capabilities.extensions`. Nothing is remembered between requests — the declaration rides on every one.
+
+NexWiki advertises two:
+
+| Extension id | Settings | What it claims |
+|---|---|---|
+| `io.github.titusai-io/nexwiki-okf` | `{"okfVersion": "0.2"}` | every NexWiki document is an OKF v0.2 concept document at rest — real YAML front matter |
+| `io.modelcontextprotocol/tasks` | `{}` | background tasks, below |
+
+Negotiation is lenient in both directions: a client that omits `extensions`, or declares ids this server does not serve, gets core behavior rather than an error; an extension a server does not implement is ignored rather than rejected. No NexWiki method *requires* an extension, so a peer without one loses nothing but the extras.
+
+### MRTR — a refusal that becomes a question
+
+Instead of failing a `tools/call` that lacks information the server needs, NexWiki can answer with an **`input_required` result** (`resultType: "input_required"`) carrying an elicitation form. The client fills the form and retries the original request with its answers in `params.inputResponses`, keyed by the server-assigned request keys.
+
+Two guards ask — and only a client that declared **form-mode elicitation** support (`clientCapabilities.elicitation`; an empty object is equivalent to `{"form": {}}`) ever receives a form:
+
+| Guard | The form asks for | Accepting | Declining / cancelling |
+|---|---|---|---|
+| `delete_article` on a document other pages link to | `break_links` (boolean) | deletes, listing the links that broke | the plain refusal, verbatim |
+| `save_article` / `append_article` version conflict | `loaded_version` (integer) | the write proceeds on the version named | the plain conflict error, verbatim |
+
+The exchange is stateless — NexWiki sends no `requestState`; every answer is re-derived from the retry's own arguments — and a retry that still lacks a usable answer asks again rather than failing. A client that declared no elicitation support never sees an `input_required` result: it gets the plain refusal or conflict error, byte for byte, exactly as before, and a same-named member forged into the arguments is stripped on that path.
+
+```jsonc
+// First attempt — tools/call → delete_article {"slug": "old-decision"}
+{ "resultType": "input_required",
+  "inputRequests": {
+    "confirm_break_links": {
+      "method": "elicitation/create",
+      "params": { "mode": "form",
+                  "message": "Document 'old-decision' cannot be deleted while other documents link to it. …",
+                  "requestedSchema": { "type": "object",
+                    "properties": { "break_links": { "type": "boolean" } },
+                    "required": ["break_links"] } } } } }
+
+// Retry with the answer — same call, answers in params.inputResponses:
+{ "name": "delete_article", "arguments": { "slug": "old-decision" },
+  "inputResponses": { "confirm_break_links": { "action": "accept", "content": { "break_links": true } } } }
+```
+
+### Tasks — wiki_health in the background
+
+The tasks extension lets a long-running `tools/call` answer with a durable handle instead of a result. `wiki_health` is the one taskable operation: a client that declared `io.modelcontextprotocol/tasks` can run the audit in the background.
+
+1. `tools/call` for `wiki_health` answers a **CreateTaskResult** (`resultType: "task"`) carrying a `taskId`, `status: "working"`, a `ttlMs` of one hour, and a suggested `pollIntervalMs` of one second.
+2. The client polls `tasks/get` with the `taskId` until the status is terminal: `completed` (carrying the audit's full result), `failed`, or `cancelled`.
+3. `tasks/cancel` is cooperative: the acknowledgement is immediate and the audit's result is discarded when it lands. `tasks/update` exists for tasks that pause for input (none of NexWiki's do today).
+
+`tasks/get`, `tasks/update`, and `tasks/cancel` answer `-32021` naming the extension for a client that never declared it. The registry is in-memory: tasks die with the process, and an expired or unknown id answers `-32602` ("Task not found") — the specification names both as compliant. A client that declared nothing gets `wiki_health` synchronously, exactly as before.
+
 ## 📎 Resources — `@`-mention a wiki page
 
 Tools are *model*-controlled: the agent decides to call them. **Resources are application-driven** — your client surfaces them for *you* to pick, which is what makes `@`-mentioning a wiki page work in Claude Desktop or Cursor. That path costs no tool call and no tokens spent on tool-result prose, so it is a different affordance from `read_article`, not a duplicate.
@@ -253,11 +323,18 @@ A custom scheme rather than `file://`: an article's identity here is its **slug*
 ```bash
 # List every document as a resource
 curl -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}}'
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: resources/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}'
 
-# Read one
+# Read one — Mcp-Name mirrors params.uri for resources/read
 curl -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"nexwiki://article/home"}}'
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: resources/read" \
+  -H "Mcp-Name: nexwiki://article/home" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"nexwiki://article/home","_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 `resources/templates/list` advertises `nexwiki://article/{slug}`, so a client that already knows a slug can build the URI without paging the whole list.
@@ -274,9 +351,12 @@ The events already existed: the same `EventBus` has been driving the browser's l
 
 ```bash
 curl -N -X POST http://localhost:5808/api/mcp -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: subscriptions/listen" \
   -d '{"jsonrpc":"2.0","id":77,"method":"subscriptions/listen","params":{"notifications":{
         "resourcesListChanged": true,
-        "resourceSubscriptions": ["nexwiki://article/bleve-decision"]}}}'
+        "resourceSubscriptions": ["nexwiki://article/bleve-decision"]},
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                 "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Edit that article in your browser, and the stream delivers:
@@ -330,7 +410,7 @@ That is exactly the documented Claude Desktop stdio configuration. It used to ha
 - **A sidecar's client still gets live subscriptions.** The primary answers `subscriptions/listen` with an SSE stream, and the proxy relays each notification to stdout as its own JSON-RPC line. A *standalone* stdio server serves subscriptions from its own `EventBus`; a sidecar has none to serve from, because the primary owns the data directory — so relaying is how its client gets them.
 - **No second index, no lock contention, no divergence.** There is one owner of the data directory, always.
 
-The proxy synthesizes the modern era's mirrored headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) from the body it forwards, since stdio carries no headers and the primary validates them. If the primary is unreachable, the proxy answers with a JSON-RPC error carrying the original request id, so the failure is attributable to the call that caused it.
+The proxy synthesizes the mirrored headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) from the body it forwards, since stdio carries no headers and the primary validates them. If the primary is unreachable, the proxy answers with a JSON-RPC error carrying the original request id, so the failure is attributable to the call that caused it.
 
 > Streamable HTTP is still the simplest option when your client supports it — one process, no subprocess at all. Proxy mode exists so the stdio path is no longer a trap.
 
@@ -536,6 +616,8 @@ An **ordinary edit of an existing memory is not gated**: omitted fields are pres
 > ```
 > Error: version conflict on 'home'. The document is at version 15 on disk; you sent loaded_version 14. Retry once with loaded_version: 15. Re-read only if you need the current content before overwriting it — sending 14 again will fail identically.
 > ```
+>
+> An **elicitation-capable client is asked, not refused**: the conflict returns as an `input_required` result carrying the current version in a form, and the confirmed retry writes on top of it — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -551,6 +633,8 @@ Append text or logs to the end of an existing document without modifying its met
   Locates the target document by slug, checks optimistic locking against `loaded_version` if provided, appends the new text cleanly with double newlines (`\n\n`), scans appended content for secrets, saves the updated document, commits a gzipped history backup snapshot, and updates the search index.
 * **Annotations**: Title: `Append Article`, `readOnlyHint`: `false`, `destructiveHint`: `false`, `idempotentHint`: `false`, `openWorldHint`: `false`.
 * **Structured output**: None (prose response confirming append and new version number).
+
+> Like `save_article`, an optimistic-locking conflict becomes an `input_required` form for an elicitation-capable client — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -582,6 +666,8 @@ Permanently delete any document (wiki article, agent memory, plan, or skill) by 
 // → Success! … permanently deleted …
 //   These 2 documents now hold broken links to 'old-decision': …
 ```
+
+> An **elicitation-capable client is asked, not refused**: the refusal returns as an `input_required` form carrying the linking documents, and an accepted `break_links: true` deletes exactly as the argument would — see [MRTR](#mrtr--a-refusal-that-becomes-a-question).
 
 ---
 
@@ -652,6 +738,8 @@ Audits the knowledge base for maintenance work in one call: unreadable files, mi
 * **Annotations**: Title: `Wiki Health`, `readOnlyHint`: `true`, `openWorldHint`: `false`.
 * **Structured output**: `structuredContent` as `{total_documents, stale_days, limit, truncated, unreadable_file_count, unreadable_files[], misplaced_document_count, misplaced_documents[], orphan_count, orphans[], total_links, broken_link_count, broken_links[], unsourced_memory_count, unsourced_memories[], unkinded_memory_count, unkinded_memories[], contested_memory_count, contested_memories[], stale_plan_count, stale_plans[], stale_concept_count, stale_concepts[], unreferenced_skill_count, unreferenced_skills[], cold_days, cold_memory_scan_ran, cold_memory_skipped_reason?, cold_memory_count, cold_memories[], duplicate_memory_count, duplicate_memories[], parked_plan_count, plan_status_census}`. `total_links` is every internal link scanned, broken or not, in either form (it was `get_wiki_overview`'s `statistics.total_links`).
 
+> **This is the taskable operation.** A client that declared the `io.modelcontextprotocol/tasks` extension can run the audit in the background: the call answers a `taskId` to poll with `tasks/get` — see [Tasks](#tasks--wiki_health-in-the-background).
+
 > **OKF Bundle Operations:** OKF bundle import and export functionality is available via the NexWiki CLI (`nexwiki okf export`, `nexwiki okf import`) and REST API (`GET /api/okf/export`, `POST /api/okf/import`).
 
 ---
@@ -672,7 +760,7 @@ To connect your AI agents (Claude Desktop, Cursor, Copilot CLI, Claude Code, or 
 ---
 
 ### 1. Cursor IDE (Streamable HTTP Connection – Preferred)
-NexWiki implements the modern **Streamable HTTP** transport (2025 Spec) at `/api/mcp`.
+NexWiki implements the **Streamable HTTP** transport of the `2026-07-28` revision at `/api/mcp`.
 
 To connect Cursor:
 1. Open **Cursor Settings** (gear icon in the top-right corner).

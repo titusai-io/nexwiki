@@ -18,7 +18,8 @@ type jsonrpcReply struct {
 	Error  *JSONRPCError   `json:"error"`
 }
 
-// modernMeta is the per-request metadata that opts a params object into the 2026-07-28 era.
+// modernMeta is the per-request metadata every request must carry: the protocol revision and the
+// client's declared capabilities.
 const modernMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
 	`"io.modelcontextprotocol/clientCapabilities":{}}`
 
@@ -72,28 +73,30 @@ func TestJSONRPCEnvelope(t *testing.T) {
 		status  int         // HTTP status expected
 	}{
 		{name: "large integer id round-trips exactly",
-			body: `{"jsonrpc":"2.0","id":12345678901234567890,"method":"tools/list"}`,
-			code: success, id: `12345678901234567890`, status: http.StatusOK},
-		{name: "integer id wider than any Go integer round-trips exactly",
-			body: `{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list"}`,
-			code: success, id: `123456789012345678901234567890`, status: http.StatusOK},
-		{name: "string id",
-			body: `{"jsonrpc":"2.0","id":"req-7 ü","method":"tools/list"}`,
-			code: success, id: `"req-7 ü"`, status: http.StatusOK},
-		{name: "escaped string id round-trips byte-exact",
-			body: `{"jsonrpc":"2.0","id":"a\u0041\tb","method":"tools/list"}`,
-			code: success, id: `"a\u0041\tb"`, status: http.StatusOK},
-		{name: "negative id past float64 precision",
-			body: `{"jsonrpc":"2.0","id":-9007199254740993,"method":"tools/list"}`,
-			code: success, id: `-9007199254740993`, status: http.StatusOK},
-		{name: "zero id",
-			body: `{"jsonrpc":"2.0","id":0,"method":"tools/list"}`,
-			code: success, id: `0`, status: http.StatusOK},
-		{name: "modern era large id round-trips exactly",
 			body:    `{"jsonrpc":"2.0","id":12345678901234567890,"method":"tools/list","params":{` + modernMeta + `}}`,
 			headers: modernHeaders("tools/list"),
 			code:    success, id: `12345678901234567890`, status: http.StatusOK},
-		{name: "modern era error keeps the exact id",
+		{name: "integer id wider than any Go integer round-trips exactly",
+			body:    `{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list","params":{` + modernMeta + `}}`,
+			headers: modernHeaders("tools/list"),
+			code:    success, id: `123456789012345678901234567890`, status: http.StatusOK},
+		{name: "string id",
+			body:    `{"jsonrpc":"2.0","id":"req-7 ü","method":"tools/list","params":{` + modernMeta + `}}`,
+			headers: modernHeaders("tools/list"),
+			code:    success, id: `"req-7 ü"`, status: http.StatusOK},
+		{name: "escaped string id round-trips byte-exact",
+			body:    `{"jsonrpc":"2.0","id":"a\u0041\tb","method":"tools/list","params":{` + modernMeta + `}}`,
+			headers: modernHeaders("tools/list"),
+			code:    success, id: `"a\u0041\tb"`, status: http.StatusOK},
+		{name: "negative id past float64 precision",
+			body:    `{"jsonrpc":"2.0","id":-9007199254740993,"method":"tools/list","params":{` + modernMeta + `}}`,
+			headers: modernHeaders("tools/list"),
+			code:    success, id: `-9007199254740993`, status: http.StatusOK},
+		{name: "zero id",
+			body:    `{"jsonrpc":"2.0","id":0,"method":"tools/list","params":{` + modernMeta + `}}`,
+			headers: modernHeaders("tools/list"),
+			code:    success, id: `0`, status: http.StatusOK},
+		{name: "error keeps the exact id",
 			body:    `{"jsonrpc":"2.0","id":12345678901234567891,"method":"no/such","params":{` + modernMeta + `}}`,
 			headers: modernHeaders("no/such"),
 			code:    errCodeMethodNotFound, id: `12345678901234567891`, status: http.StatusNotFound},
@@ -125,10 +128,6 @@ func TestJSONRPCEnvelope(t *testing.T) {
 		{name: "non-string jsonrpc version keeps the id",
 			body: `{"jsonrpc":2.0,"id":11,"method":"tools/list"}`,
 			code: errCodeInvalidRequest, id: `11`, status: http.StatusBadRequest},
-		{name: "modern era invalid request keeps the id",
-			body:    `{"jsonrpc":"2.0","id":12,"method":42,"params":{` + modernMeta + `}}`,
-			headers: modernHeaders("tools/list"),
-			code:    errCodeInvalidRequest, id: `12`, status: http.StatusBadRequest},
 		{name: "invalid request without an id is still answered",
 			body: `{"jsonrpc":"2.0","method":42}`,
 			code: errCodeInvalidRequest, id: `null`, status: http.StatusBadRequest},
@@ -136,10 +135,6 @@ func TestJSONRPCEnvelope(t *testing.T) {
 		{name: "null id is an invalid request, not a notification",
 			body: `{"jsonrpc":"2.0","id":null,"method":"tools/list"}`,
 			code: errCodeInvalidRequest, id: `null`, status: http.StatusBadRequest},
-		{name: "modern era null id is an invalid request",
-			body:    `{"jsonrpc":"2.0","id":null,"method":"tools/list","params":{` + modernMeta + `}}`,
-			headers: modernHeaders("tools/list"),
-			code:    errCodeInvalidRequest, id: `null`, status: http.StatusBadRequest},
 		{name: "fractional id",
 			body: `{"jsonrpc":"2.0","id":1.5,"method":"tools/list"}`,
 			code: errCodeInvalidRequest, id: `null`, status: http.StatusBadRequest},
@@ -188,10 +183,6 @@ func TestJSONRPCEnvelope(t *testing.T) {
 		{name: "message without an id is a notification",
 			body: `{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			code: notification, status: http.StatusAccepted},
-		{name: "modern era message without an id is a notification",
-			body:    `{"jsonrpc":"2.0","method":"notifications/initialized","params":{` + modernMeta + `}}`,
-			headers: modernHeaders("notifications/initialized"),
-			code:    notification, status: http.StatusAccepted},
 
 		{name: "unparseable JSON is a parse error",
 			body: `{"jsonrpc":"2.0","id":1,`,
@@ -275,7 +266,7 @@ func TestSidecarAgreesWithPrimaryOnEnvelopes(t *testing.T) {
 		want string // the exact line the stdio client should receive, "" for none
 	}{
 		{"large id survives both hops",
-			`{"jsonrpc":"2.0","id":12345678901234567890,"method":"no/such"}`,
+			`{"jsonrpc":"2.0","id":12345678901234567890,"method":"no/such","params":{` + modernMeta + `}}`,
 			`{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: no/such"},"id":12345678901234567890}`},
 		{"wrong-case id is a notification to both",
 			`{"jsonrpc":"2.0","ID":7,"method":"tools/list"}`, ""},
@@ -304,7 +295,8 @@ func TestSubscriptionIDRoundTrips(t *testing.T) {
 	const id = `12345678901234567890`
 	// Asking only for notifications NexWiki cannot deliver closes the stream at once, so the whole
 	// exchange is finite.
-	body := `{"jsonrpc":"2.0","id":` + id + `,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true}}}`
+	body := `{"jsonrpc":"2.0","id":` + id + `,"method":"subscriptions/listen","params":{` +
+		modernMeta + `,"notifications":{"toolsListChanged":true}}}`
 
 	type message struct {
 		ID     json.RawMessage `json:"id"`
@@ -326,7 +318,7 @@ func TestSubscriptionIDRoundTrips(t *testing.T) {
 	}
 
 	t.Run("http", func(t *testing.T) {
-		_, out := postJSONRPC(t, srv, body, nil)
+		_, out := postJSONRPC(t, srv, body, modernHeaders("subscriptions/listen"))
 		var messages []message
 		scanner := bufio.NewScanner(strings.NewReader(out))
 		for scanner.Scan() {

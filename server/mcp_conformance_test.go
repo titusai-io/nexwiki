@@ -220,33 +220,22 @@ func TestConformanceDiscover(t *testing.T) {
 	}
 }
 
-// TestConformanceCapabilitiesAreTruthfulPerEra covers §Server Features → Resources → Capabilities.
+// TestConformanceCapabilitiesAreTruthful covers §Server Features → Resources → Capabilities.
 //
-// `subscribe` names a different method in each era: subscriptions/listen in 2026-07-28, the
+// `subscribe` named a different method in each era: subscriptions/listen in 2026-07-28, the
 // resources/subscribe RPC in the initialize-based revisions. NexWiki implements the first and not
-// the second, so advertising one capability set to both eras pointed legacy clients at a method
-// that answers -32601.
-func TestConformanceCapabilitiesAreTruthfulPerEra(t *testing.T) {
-	modernResources, ok := modernServerCapabilities()["resources"].(map[string]interface{})
+// the second, and the revisions promising the second are retired, so the claim it makes is the one
+// this server keeps.
+func TestConformanceCapabilitiesAreTruthful(t *testing.T) {
+	resources, ok := modernServerCapabilities()["resources"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("modern resources capability is %#v", modernServerCapabilities()["resources"])
+		t.Fatalf("resources capability is %#v", modernServerCapabilities()["resources"])
 	}
-	if modernResources["subscribe"] != true {
-		t.Error("the modern era honors resourceSubscriptions on subscriptions/listen and must advertise subscribe")
+	if resources["subscribe"] != true {
+		t.Error("the server honors resourceSubscriptions on subscriptions/listen and must advertise subscribe")
 	}
-	if modernResources["listChanged"] != true {
-		t.Error("the modern era delivers resources/list_changed and must advertise listChanged")
-	}
-
-	legacyResources, ok := legacyServerCapabilities()["resources"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("legacy resources capability is %#v", legacyServerCapabilities()["resources"])
-	}
-	if _, advertised := legacyResources["subscribe"]; advertised {
-		t.Error("the legacy era has no resources/subscribe handler, so it must not advertise subscribe")
-	}
-	if legacyResources["listChanged"] != true {
-		t.Error("the legacy GET stream delivers resources/list_changed, so listChanged is honest and should be advertised")
+	if resources["listChanged"] != true {
+		t.Error("a subscriptions/listen stream delivers resources/list_changed and must advertise listChanged")
 	}
 }
 
@@ -296,9 +285,8 @@ func TestConformanceRequiredMetaFields(t *testing.T) {
 		}
 	})
 
-	// The era is decided by the header here. Before, such a request fell through to the legacy
-	// switch and was served under legacy semantics — a modern client with a mis-built body got a
-	// plausible-looking answer and no signal that anything was wrong.
+	// A request whose header names a revision this server implements but whose body never carried
+	// the mirrored field is malformed: required _meta fields cannot be satisfied by a header alone.
 	t.Run("header says modern but body carries no _meta", func(t *testing.T) {
 		headers := http.Header{"Mcp-Protocol-Version": []string{ModernProtocolVersion}, "Mcp-Method": []string{"tools/list"}}
 		envelope, status := callModern(t, srv, "tools/list", nil, headers)
@@ -330,6 +318,8 @@ func TestConformanceHeaderMirroring(t *testing.T) {
 		want    int
 	}{
 		{"missing MCP-Protocol-Version", http.Header{"Mcp-Method": []string{"tools/call"}, "Mcp-Name": []string{"search_wiki"}}, errCodeHeaderMismatch},
+		// Body carries a supported modern revision while the header disagrees: genuine header
+		// mismatch (-32020), not an unsupported-version rejection (-32022).
 		{"protocol version disagrees with body", http.Header{
 			"Mcp-Protocol-Version": []string{"2025-06-18"},
 			"Mcp-Method":           []string{"tools/call"},
@@ -399,8 +389,8 @@ func TestConformanceHeaderMirroring(t *testing.T) {
 }
 
 // TestConformanceRemovedMethods covers §Changelog → Major changes: ping, logging/setLevel,
-// resources/subscribe and resources/unsubscribe were removed in 2026-07-28, and the modern
-// dispatcher must say so. ping still answers in the legacy era, where it is a defined utility.
+// resources/subscribe and resources/unsubscribe were removed in 2026-07-28, and the dispatcher
+// must say so — including the one method (ping) the retired revisions still defined.
 func TestConformanceRemovedMethods(t *testing.T) {
 	srv := conformanceServer(t)
 
@@ -411,40 +401,40 @@ func TestConformanceRemovedMethods(t *testing.T) {
 				t.Errorf("error code = %d, want %d (MethodNotFound)", got, errCodeMethodNotFound)
 			}
 			// "If the server does not implement the requested RPC method, it MUST respond with
-			// 404 Not Found", which is what distinguishes it from a legacy server's 404.
+			// 404 Not Found".
 			if status != http.StatusNotFound {
 				t.Errorf("HTTP status = %d, want 404", status)
 			}
 		})
 	}
 
-	t.Run("legacy ping answers", func(t *testing.T) {
+	t.Run("a bare ping carries no era signal and is rejected", func(t *testing.T) {
+		// ping was a utility of the initialize-based revisions; a request shaped like the one an
+		// old client sent now answers -32602 instead of a result.
 		envelope, status := callModern(t, srv, "ping", nil, nil)
-		if _, isErr := envelope["error"]; isErr {
-			t.Errorf("ping is a defined utility in the initialize-based revisions: %#v", envelope["error"])
+		if got := errorCode(t, envelope); got != errCodeInvalidParams {
+			t.Errorf("error code = %d, want %d (InvalidParams)", got, errCodeInvalidParams)
 		}
-		if status != http.StatusOK {
-			t.Errorf("HTTP status = %d, want 200", status)
+		if status != http.StatusBadRequest {
+			t.Errorf("HTTP status = %d, want 400", status)
 		}
 	})
 }
 
-// TestConformanceLegacyEnvelopeUnchanged is the dual-era guarantee from the other direction: none of
-// the modern envelope fields may leak into a legacy result, where they are not defined.
-func TestConformanceLegacyEnvelopeUnchanged(t *testing.T) {
+// TestConformanceRetiredEraCarriesNoResults is the breaking change from the other direction: the
+// shapes an initialize-era client sent — bare methods and the handshake itself — are answered with
+// errors and never with a result, modern fields included, so nothing can be mistaken for success.
+func TestConformanceRetiredEraCarriesNoResults(t *testing.T) {
 	srv := conformanceServer(t)
 
 	for _, method := range []string{"initialize", "tools/list", "prompts/list", "resources/list"} {
 		t.Run(method, func(t *testing.T) {
 			envelope, _ := callModern(t, srv, method, nil, nil)
-			result, ok := envelope["result"].(map[string]interface{})
-			if !ok {
-				t.Fatalf("%s carried no result: %#v", method, envelope)
+			if _, isErr := envelope["error"]; !isErr {
+				t.Fatalf("%s with no era signal must be rejected, got: %#v", method, envelope)
 			}
-			for _, field := range []string{"resultType", "ttlMs", "cacheScope"} {
-				if value, present := result[field]; present {
-					t.Errorf("legacy %s result carries modern-era field %s=%v", method, field, value)
-				}
+			if _, present := envelope["result"]; present {
+				t.Errorf("a rejected %s must not carry a result", method)
 			}
 		})
 	}
@@ -799,13 +789,25 @@ func TestConformanceTransport(t *testing.T) {
 		}
 	})
 
-	// "HTTP GET or DELETE to the MCP endpoint: respond with 405 Method Not Allowed." GET is kept
-	// for the initialize-based revisions, which define a standalone stream there; DELETE terminated
-	// a session, and sessions no longer exist in any era this server serves.
+	// "HTTP GET or DELETE to the MCP endpoint: respond with 405 Method Not Allowed." The
+	// initialize-based revisions defined a standalone GET stream; with those revisions retired the
+	// endpoint serves POST only, and DELETE — which terminated a session — goes with it.
+	t.Run("GET is not allowed", func(t *testing.T) {
+		w := postMCP(t, srv, http.MethodGet, "", nil)
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("status = %d, want 405", w.Code)
+		}
+		if allow := w.Header().Get("Allow"); allow != http.MethodPost {
+			t.Errorf("Allow = %q, want %q", allow, http.MethodPost)
+		}
+	})
 	t.Run("DELETE is not allowed", func(t *testing.T) {
 		w := postMCP(t, srv, http.MethodDelete, "", nil)
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("status = %d, want 405", w.Code)
+		}
+		if allow := w.Header().Get("Allow"); allow != http.MethodPost {
+			t.Errorf("Allow = %q, want %q", allow, http.MethodPost)
 		}
 	})
 
@@ -873,7 +875,9 @@ func TestConformanceStdioSubscription(t *testing.T) {
 
 	var out bytes.Buffer
 	req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(42), Method: "subscriptions/listen",
-		Params: json.RawMessage(`{"notifications":{"resourcesListChanged":true}}`)}
+		Params: modernParams(t, ModernProtocolVersion, map[string]interface{}{
+			"notifications": map[string]interface{}{"resourcesListChanged": true},
+		})}
 	srv.handleRequest(&out, &req)
 
 	messages := decodeJSONLines(t, out.Bytes())
@@ -1014,9 +1018,11 @@ func TestConformanceStdioSubscriptionStreams(t *testing.T) {
 	srv.stdioOut = newSyncLineWriter(out)
 
 	uri := articleResourceURI(conformanceSlug)
-	params := fmt.Sprintf(`{"notifications":{"resourceSubscriptions":[%q]}}`, uri)
+	params := modernParams(t, ModernProtocolVersion, map[string]interface{}{
+		"notifications": map[string]interface{}{"resourceSubscriptions": []string{uri}},
+	})
 	req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(9), Method: "subscriptions/listen",
-		Params: json.RawMessage(params), FromStdio: true}
+		Params: params}
 	srv.handleRequest(srv.stdioOut, &req)
 
 	// The acknowledgment MUST come first and no notification may precede it.
@@ -1046,7 +1052,7 @@ func TestConformanceStdioSubscriptionStreams(t *testing.T) {
 	// "The client cancels it — ...send notifications/cancelled referencing the subscriptions/listen
 	// request ID (stdio)." There is no per-request stream to close here, so this is the only signal.
 	cancel := JSONRPCRequest{JSONRPC: "2.0", Method: "notifications/cancelled",
-		Params: json.RawMessage(`{"requestId":9}`), FromStdio: true}
+		Params: json.RawMessage(`{"requestId":9}`)}
 	srv.handleRequest(srv.stdioOut, &cancel)
 
 	closure := awaitStdioMessage(t, out, "the closure response", func(m map[string]interface{}) bool {

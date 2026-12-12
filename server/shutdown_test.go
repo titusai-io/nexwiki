@@ -35,20 +35,15 @@ func TestShutdownEndsOpenStreams(t *testing.T) {
 			serve: func(srv *Server) http.HandlerFunc { return srv.HandleActivityStream },
 		},
 		{
-			name: "MCP GET keepalive",
-			request: func(string) *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/api/mcp", nil)
-				r.Header.Set("Accept", "text/event-stream")
-				return r
-			},
-			serve: func(srv *Server) http.HandlerFunc { return srv.HandleStreamableHTTP },
-		},
-		{
 			name: "MCP subscriptions/listen",
 			request: func(string) *http.Request {
-				body := `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{"resourcesListChanged":true}}}`
+				body := `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"_meta":{"` +
+					metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+					`":{}},"notifications":{"resourcesListChanged":true}}}`
 				r := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
 				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+				r.Header.Set("Mcp-Method", "subscriptions/listen")
 				return r
 			},
 			serve: func(srv *Server) http.HandlerFunc { return srv.HandleStreamableHTTP },
@@ -115,8 +110,12 @@ func TestBeginShutdownIsIdempotent(t *testing.T) {
 func TestSubscriptionStreamClosesGracefullyOnShutdown(t *testing.T) {
 	srv := resourceServer(t)
 
-	body := `{"jsonrpc":"2.0","id":31,"method":"subscriptions/listen","params":{"notifications":{"resourcesListChanged":true}}}`
+	body := `{"jsonrpc":"2.0","id":31,"method":"subscriptions/listen","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+		`":{}},"notifications":{"resourcesListChanged":true}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
+	req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
 	rec := httptest.NewRecorder()
 
 	done := make(chan struct{})

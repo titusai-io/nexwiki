@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -12,15 +13,15 @@ import (
 //
 // Revision 2026-07-28 reshaped the protocol: there is no `initialize` handshake and no session.
 // Every request instead carries its protocol version and client capabilities in `_meta`, and the
-// server answers each request independently. NexWiki is *dual-era* — it serves this revision and
-// the older initialize-based revisions on the same endpoint, choosing per request based on how
-// the client opens. See mcp.go for the routing and docs/mcp_server.md for the user-facing view.
+// server answers each request independently. NexWiki serves this revision only: a request naming
+// one of the retired initialize-based revisions, or the `initialize` method itself, is rejected
+// with -32022 (see rejectRetiredEra). See mcp.go for the routing and docs/mcp_server.md for the
+// user-facing view.
 
-// ModernProtocolVersion is the newest revision NexWiki implements in the per-request-metadata era.
+// ModernProtocolVersion is the revision NexWiki implements.
 const ModernProtocolVersion = "2026-07-28"
 
 // modernProtocolVersions lists the per-request-metadata revisions NexWiki accepts, newest first.
-// Legacy (initialize-based) revisions are negotiated separately by negotiateProtocolVersion.
 var modernProtocolVersions = []string{ModernProtocolVersion}
 
 // Reserved `_meta` keys defined by the specification for per-request protocol fields.
@@ -65,8 +66,8 @@ type paramsEnvelope struct {
 }
 
 // parseParamsEnvelope decodes the protocol-level fields of a request's params. Malformed params
-// are reported as absent rather than fatal: the legacy path tolerates them, and the modern path
-// rejects the request on the missing protocol version anyway.
+// are reported as absent rather than fatal: the request is then answered as one carrying no
+// protocol metadata (-32602), the answer every era-less request gets.
 func parseParamsEnvelope(params json.RawMessage) paramsEnvelope {
 	env := paramsEnvelope{Raw: params}
 	if len(params) == 0 {
@@ -76,19 +77,43 @@ func parseParamsEnvelope(params json.RawMessage) paramsEnvelope {
 	return env
 }
 
-// isModernRequest reports whether a request opted into the per-request-metadata era.
+// clientExtensions returns the extensions the client advertised for this request, keyed by
+// extension id, with each settings object kept as raw JSON for the consuming handler to decode.
+// It is the accessor modern handlers use to consult per-request extension support (spec:
+// Extensions → Negotiation).
 //
-// Two signals, because either one alone leaves a hole. The body's
-// `_meta["io.modelcontextprotocol/protocolVersion"]` is the canonical discriminator and the only
-// one stdio has. Over HTTP the `MCP-Protocol-Version` header MUST name the same revision, so a
-// request whose header claims a modern version is a modern request even when its body omits the
-// metadata.
+// Parsing is deliberately lenient, because extensions are opt-in: a client that omits the field,
+// or sends one this server cannot read, gets core behavior rather than an error. That covers a
+// missing clientCapabilities, a clientCapabilities that is not an object, a missing or non-object
+// extensions field, and an extensions value of null. Unknown extension ids are kept, never
+// rejected — a server cannot know every client's vocabulary, and an id this server does not
+// implement simply falls back to core behavior.
+func (env paramsEnvelope) clientExtensions() map[string]json.RawMessage {
+	if env.Meta == nil || len(env.Meta.ClientCapabilities) == 0 {
+		return nil
+	}
+	var capabilities struct {
+		Extensions json.RawMessage `json:"extensions"`
+	}
+	if json.Unmarshal(env.Meta.ClientCapabilities, &capabilities) != nil {
+		return nil
+	}
+	var extensions map[string]json.RawMessage
+	if err := json.Unmarshal(capabilities.Extensions, &extensions); err != nil {
+		return nil
+	}
+	return extensions
+}
+
+// isModernRequest reports whether a message carries the per-request-metadata signal: the body's
+// `_meta["io.modelcontextprotocol/protocolVersion"]`, or — over HTTP, where it is mirrored and
+// required — an MCP-Protocol-Version header naming a revision this server implements.
 //
-// That second signal is what closes the hole. Such a request used to fall through to the legacy
-// switch and be served under legacy semantics — a modern client with a mis-built body got a
-// plausible-looking legacy answer and no indication anything was wrong. The specification is
-// explicit that a request missing a required `_meta` field is malformed and MUST be rejected with
-// -32602, so recognising the era first is what lets us say so.
+// It used to select between two dispatch eras; now that the initialize-based revisions are
+// retired there is only one, but the question still has a consumer: the sidecar proxy asks it
+// (with nil headers, stdio having none) to decide whether a forwarded message needs the mirrored
+// headers synthesized. A message carrying no signal is forwarded as-is and the primary answers it
+// as a malformed request; one naming a retired revision is answered -32022.
 func isModernRequest(headers http.Header, env paramsEnvelope) bool {
 	if env.Meta != nil && env.Meta.ProtocolVersion != "" {
 		return true
@@ -106,12 +131,59 @@ func supportsModernVersion(version string) bool {
 	return false
 }
 
+// unsupportedProtocolVersion builds the -32022 rejection: the revision the client asked for, when
+// one was asked for, and the revisions this server implements — the same list server/discover
+// reports as supportedVersions — so the client can retry with a supported one instead of giving up.
+func unsupportedProtocolVersion(requested string) *JSONRPCError {
+	data := map[string]interface{}{"supported": modernProtocolVersions}
+	if requested != "" {
+		data["requested"] = requested
+	}
+	return &JSONRPCError{
+		Code:    errCodeUnsupportedProtocolVersion,
+		Message: "Unsupported protocol version",
+		Data:    data,
+	}
+}
+
+// rejectRetiredEra answers the two ways a request can ask for an era this server no longer serves:
+// the `initialize` handshake itself, and an MCP-Protocol-Version header naming a revision that is
+// not one this server implements when the body does not carry a supported modern revision. Both
+// are -32022 UnsupportedProtocolVersion, the rejection that tells a client still speaking an
+// initialize-based revision to upgrade.
+//
+// When the body *does* name a supported modern revision and the header disagrees with it, the
+// request is left to validateModernHeaders so a genuine header/body mismatch answers -32020
+// HeaderMismatch rather than being masked as an unsupported protocol version.
+//
+// A retired revision named in the body's `_meta` is deliberately not handled here:
+// validateModernMeta already answers it, and both produce this same error shape.
+func rejectRetiredEra(req *JSONRPCRequest, env paramsEnvelope) *JSONRPCError {
+	if req.Method == "initialize" {
+		var initParams struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		requested := ""
+		if len(req.Params) > 0 && json.Unmarshal(req.Params, &initParams) == nil {
+			requested = initParams.ProtocolVersion
+		}
+		return unsupportedProtocolVersion(requested)
+	}
+	if req.Headers != nil {
+		bodySupported := env.Meta != nil && supportsModernVersion(env.Meta.ProtocolVersion)
+		if version := req.Headers.Get("MCP-Protocol-Version"); version != "" && !supportsModernVersion(version) && !bodySupported {
+			return unsupportedProtocolVersion(version)
+		}
+	}
+	return nil
+}
+
 // validateModernMeta enforces the required per-request protocol fields. protocolVersion must name
 // a revision we implement; clientCapabilities must be present so the server never relies on a
 // capability the client did not declare.
 func validateModernMeta(env paramsEnvelope) *JSONRPCError {
-	// Reachable when the era was decided by the MCP-Protocol-Version header alone: the request is
-	// modern, but its body never carried the field the header mirrors.
+	// Reachable when the MCP-Protocol-Version header named a revision this server implements but
+	// the body never carried the field the header mirrors.
 	if env.Meta == nil || env.Meta.ProtocolVersion == "" {
 		return &JSONRPCError{
 			Code:    errCodeInvalidParams,
@@ -119,14 +191,7 @@ func validateModernMeta(env paramsEnvelope) *JSONRPCError {
 		}
 	}
 	if !supportsModernVersion(env.Meta.ProtocolVersion) {
-		return &JSONRPCError{
-			Code:    errCodeUnsupportedProtocolVersion,
-			Message: "Unsupported protocol version",
-			Data: map[string]interface{}{
-				"supported": modernProtocolVersions,
-				"requested": env.Meta.ProtocolVersion,
-			},
-		}
+		return unsupportedProtocolVersion(env.Meta.ProtocolVersion)
 	}
 	// clientCapabilities is a required field; an explicit empty object is valid, a missing one is not.
 	if len(env.Meta.ClientCapabilities) == 0 {
@@ -267,6 +332,18 @@ func cachingHints(method string) (ttlMs int, scope string, cacheable bool) {
 // MUST carry a resultType, servers SHOULD identify themselves in the result's `_meta`, and a
 // cacheable method's result MUST carry the caching hints cachingHints supplies for it.
 func (srv *Server) completeResult(method string, payload interface{}) map[string]interface{} {
+	// A tool that paused for more input answers with an InputRequiredResult instead of a completed
+	// result (MRTR, see mcp_mrtr.go). It is a result in its own right — resultType
+	// "input_required" — and it deliberately carries no caching hints: a paused call is not a
+	// repeatable read. The server identity still belongs in the result's _meta.
+	if ir, ok := payload.(*inputRequiredResult); ok {
+		return map[string]interface{}{
+			"resultType":    ir.ResultType,
+			"inputRequests": ir.InputRequests,
+			"_meta":         map[string]interface{}{metaServerInfo: srv.implementation()},
+		}
+	}
+
 	result := map[string]interface{}{}
 
 	// Merge the handler's own fields in, so callers keep returning plain maps/structs.
@@ -309,18 +386,43 @@ func (srv *Server) implementation() map[string]interface{} {
 	}
 }
 
-// Capabilities are declared per era, because the same word promises a different method in each.
+// Capabilities are what server/discover advertises, and a capability is a promise: every entry
+// claims a feature this server genuinely serves.
 //
-// `resources.subscribe` is the reason this is split. In the 2026-07-28 revision it means the server
-// honours `resourceSubscriptions` on a subscriptions/listen stream, which NexWiki does. In the
-// initialize-based revisions it means the server implements the `resources/subscribe` RPC, which
-// NexWiki does not and deliberately will not — that RPC was replaced by subscriptions/listen.
-// Advertising one capability set to both eras therefore told legacy clients about a method that
-// answers -32601. A capability is a promise, so each era is told only what is true for it.
+// `resources.subscribe` is the reason that rule is spelled out. In the 2026-07-28 revision it
+// means the server honours `resourceSubscriptions` on a subscriptions/listen stream, which NexWiki
+// does. The initialize-based revisions read the same word as the `resources/subscribe` RPC — a
+// method the 2026-07-28 revision replaced with subscriptions/listen and that NexWiki therefore
+// does not implement; advertising it to those clients sent them to a -32601. Those revisions are
+// retired, so only the modern promise remains.
 //
-// `tools` and `prompts` stay bare in both: the registry is compiled into the binary and cannot
-// change while the process runs, so claiming listChanged would promise a notification that can
-// never arrive.
+// `tools` and `prompts` stay bare: the registry is compiled into the binary and cannot change
+// while the process runs, so claiming listChanged would promise a notification that can never
+// arrive.
+
+// extensionNexWikiOKF is NexWiki's vendor extension for its document format. Extension ids follow
+// the specification's `{vendor-prefix}/{extension-name}` convention, and a vendor prefix outside
+// io.modelcontextprotocol is a reversed domain the publisher owns — here, the project's own.
+const extensionNexWikiOKF = "io.github.titusai-io/nexwiki-okf"
+
+// serverExtensions is the registration point for extension support: one entry per extension
+// advertised in server/discover's capabilities.extensions, mapped to the settings object the
+// extension defines. Supporting another extension starts by adding an entry here; nothing else
+// in the advertisement path needs to change.
+//
+// NexWiki currently advertises two. The vendor entry asserts that every NexWiki document is an
+// OKF v0.2 concept document at rest — real YAML front matter — of one of the types Wiki,
+// AI-Agent-Memory, AI-Agent-Plan, AI-Agent-Skill, or Attested Computation (AGENTS.md, "Document
+// types and system tags"). Its settings carry the version so a peer can tell which format it is
+// talking to; it tracks OKFVersion so the claim cannot drift from what the server writes. The
+// tasks entry (mcp_tasks.go) claims the io.modelcontextprotocol/tasks extension, whose settings
+// object the extension defines as empty. Extensions are opt-in on both sides: a peer that does
+// not know an id ignores it, and no NexWiki method requires an extension, so a peer without one
+// simply gets core behavior.
+var serverExtensions = map[string]interface{}{
+	extensionNexWikiOKF: map[string]interface{}{"okfVersion": OKFVersion},
+	extensionTasks:      map[string]interface{}{},
+}
 
 // modernServerCapabilities is what server/discover reports.
 func modernServerCapabilities() map[string]interface{} {
@@ -329,22 +431,16 @@ func modernServerCapabilities() map[string]interface{} {
 		"prompts":     map[string]interface{}{},
 		"completions": map[string]interface{}{},
 		"resources":   modernResourceCapability(),
-	}
-}
-
-// legacyServerCapabilities is what the initialize result reports.
-func legacyServerCapabilities() map[string]interface{} {
-	return map[string]interface{}{
-		"tools":       map[string]interface{}{},
-		"prompts":     map[string]interface{}{},
-		"completions": map[string]interface{}{},
-		"resources":   legacyResourceCapability(),
+		// maps.Clone is shallow: the outer map is copied so a caller cannot add or remove
+		// entries through a result, while the settings objects inside stay shared with the
+		// registry — nothing here mutates them.
+		"extensions": maps.Clone(serverExtensions),
 	}
 }
 
 // agentInstructions is the connect-time hint MCP clients surface as a system-prompt-style nudge,
-// so an agent reaches for NexWiki as a second brain without being told to every session. Shared
-// by the legacy initialize result and the modern discover result.
+// so an agent reaches for NexWiki as a second brain without being told to every session. The
+// discover result carries it.
 //
 // It carries only the universal rules, and names no document: the operator's own conventions are
 // ordinary user and feedback memories, which get_wiki_overview returns as pinned_memories, and the
@@ -361,8 +457,9 @@ func agentInstructions() string {
 		"the error names."
 }
 
-// handleModernMethod dispatches a request that opted into the per-request-metadata era. It shares
-// the tool registry and prompt definitions with the legacy path; only the envelope differs.
+// handleModernMethod dispatches one request that passed era validation: the retired-era gate and
+// the metadata and header checks have already run. An unknown method answers -32601, which the
+// transport surfaces as HTTP 404.
 func (srv *Server) handleModernMethod(req *JSONRPCRequest, env paramsEnvelope) (interface{}, *JSONRPCError) {
 	switch req.Method {
 	case "server/discover":
@@ -379,8 +476,11 @@ func (srv *Server) handleModernMethod(req *JSONRPCRequest, env paramsEnvelope) (
 
 	case "tools/call":
 		// The modern era carries clientInfo in _meta on every request, so attribution needs no
-		// handshake and no session — the identity is right here in the envelope.
-		return srv.executeToolCall(env.Raw, srv.resolveAgent(req, env))
+		// handshake and no session — the identity is right here in the envelope. The envelope also
+		// carries what tools/call may need beyond the arguments — the client's declared capabilities
+		// and any MRTR inputResponses — so the call goes through the MRTR-aware path, which hands a
+		// tool that needs more input a way to ask for it (see mcp_mrtr.go).
+		return srv.modernToolCall(req, env)
 
 	case "prompts/list":
 		return listPrompts(env.Cursor)
@@ -408,9 +508,9 @@ func (srv *Server) handleModernMethod(req *JSONRPCRequest, env paramsEnvelope) (
 	}
 }
 
-// modernErrorStatus maps a modern-era JSON-RPC error to its required HTTP status. The spec is
-// explicit that these surface as HTTP failures, not as 200 responses carrying an error body —
-// that is how a dual-era client tells a modern server from a legacy one.
+// modernErrorStatus maps a JSON-RPC error to its required HTTP status. The specification is
+// explicit that protocol failures surface as HTTP failures, not as 200 responses carrying an
+// error body: the body carries the JSON-RPC error, the status tells the transport what happened.
 func modernErrorStatus(err *JSONRPCError) int {
 	switch err.Code {
 	case errCodeMethodNotFound:

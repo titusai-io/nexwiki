@@ -69,13 +69,15 @@ func (b *syncBuffer) messages(t *testing.T) []map[string]interface{} {
 	return out
 }
 
-// TestProxyForwardsLegacyCalls covers the ordinary path: a stdio client's request reaches the
-// primary and its answer comes back on stdout.
-func TestProxyForwardsLegacyCalls(t *testing.T) {
+// TestProxyForwardsCalls covers the ordinary path: a stdio client's request reaches the primary and
+// its answer comes back on stdout — including a request the primary rejects. The proxy is a blind
+// forwarder, so a retired `initialize` reaches the primary and the -32022 telling the client to
+// upgrade comes back verbatim.
+func TestProxyForwardsCalls(t *testing.T) {
 	_, proxy, out := proxyAgainstPrimary(t)
 
 	proxy.Run(strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n" +
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + modernMeta + `}}` + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}` + "\n"))
 
 	msgs := out.messages(t)
@@ -89,6 +91,13 @@ func TestProxyForwardsLegacyCalls(t *testing.T) {
 	}
 	if msgs[0]["id"].(float64) != 1 || msgs[1]["id"].(float64) != 2 {
 		t.Error("responses must preserve their request ids and order")
+	}
+	errObj, ok := msgs[1]["error"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("retired initialize must be rejected by the primary, got: %v", msgs[1])
+	}
+	if code, _ := errObj["code"].(float64); code != errCodeUnsupportedProtocolVersion {
+		t.Errorf("rejection code = %v, want %d", errObj["code"], errCodeUnsupportedProtocolVersion)
 	}
 }
 
@@ -113,7 +122,8 @@ func TestNewMCPProxyForwardsToTheGivenEndpoint(t *testing.T) {
 
 			out := &syncBuffer{}
 			endpoint := "http://" + ln.Addr().String() + "/api/mcp" // Addr brackets an IPv6 host
-			NewMCPProxy(endpoint, "", out).Run(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n"))
+			NewMCPProxy(endpoint, "", out).Run(strings.NewReader(
+				`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + modernMeta + `}}` + "\n"))
 
 			msgs := out.messages(t)
 			if len(msgs) != 1 {
@@ -231,13 +241,14 @@ func TestProxyHeaderSynthesisPerMethod(t *testing.T) {
 		})
 	}
 
-	// A legacy request carries no _meta, so no mirrored headers are required or sent.
+	// A message carrying no era signal is forwarded as-is: no mirrored headers are synthesized,
+	// and the primary answers it as a malformed request.
 	req, err := proxy.newRequest([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
 	if err != nil {
 		t.Fatalf("newRequest failed: %v", err)
 	}
 	if req.Header.Get("MCP-Protocol-Version") != "" {
-		t.Error("legacy requests must not gain modern headers")
+		t.Error("a message with no era signal must not gain mirrored headers")
 	}
 }
 
@@ -270,8 +281,8 @@ func TestProxyRelaysSubscriptionStream(t *testing.T) {
 		proxy.Run(reader)
 	}()
 
-	_, _ = writer.Write([]byte(`{"jsonrpc":"2.0","id":9,"method":"subscriptions/listen","params":{"notifications":{` +
-		`"resourceSubscriptions":["nexwiki://article/watched"]}}}` + "\n"))
+	_, _ = writer.Write([]byte(`{"jsonrpc":"2.0","id":9,"method":"subscriptions/listen","params":{` +
+		modernMeta + `,"notifications":{"resourceSubscriptions":["nexwiki://article/watched"]}}}` + "\n"))
 
 	// Wait for the acknowledgment before publishing, so the stream is provably registered.
 	waitFor(t, out, "notifications/subscriptions/acknowledged")
@@ -349,7 +360,7 @@ func TestProxyHandlesLargePayloads(t *testing.T) {
 
 	big := strings.Repeat("x", 200_000)
 	payload := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_article",` +
-		`"arguments":{"title":"Big Page","content":"` + big + `"}}}`
+		`"arguments":{"title":"Big Page","content":"` + big + `"},` + modernMeta + `}}`
 
 	proxy.Run(strings.NewReader(payload + "\n"))
 
@@ -393,68 +404,57 @@ func persistPrimaryActivity(t *testing.T, primary *Server) string {
 }
 
 // TestProxyAttributesToolCallsToTheStdioClient is the regression guard for tool calls through a
-// sidecar being credited to the primary's fallback. The primary never sees the stdio client's
-// `initialize` — it receives each call over sessionless HTTP — so the proxy has to carry the name.
+// sidecar being credited to the primary's fallback. Identity reaches the primary per request —
+// clientInfo in `_meta`, or the sidecar's own -agent-name in the forwarded header — so there is no
+// connection state to lose in the pipe.
 //
 // Each case checks the name the primary's durable log records for a tool call, and between them
-// they pin the whole precedence: per-request clientInfo, then the stdio client's handshake, then
-// the sidecar's own -agent-name, then the primary's.
+// they pin the whole precedence: per-request clientInfo, then the sidecar's -agent-name, then the
+// primary's.
 func TestProxyAttributesToolCallsToTheStdioClient(t *testing.T) {
-	const listCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_wiki","arguments":{}}}`
-	modernCall := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_wiki","arguments":{},` +
-		`"_meta":{"io.modelcontextprotocol/protocolVersion":"` + ModernProtocolVersion + `",` +
-		`"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"Modern Client"}}}}`
+	const bareCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_wiki","arguments":{},` +
+		modernMeta + `}}`
+	modernCall := func(clientInfo string) string {
+		return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_wiki","arguments":{},` +
+			`"_meta":{"io.modelcontextprotocol/protocolVersion":"` + ModernProtocolVersion + `",` +
+			`"io.modelcontextprotocol/clientCapabilities":{},` +
+			`"io.modelcontextprotocol/clientInfo":` + clientInfo + `}}}`
+	}
 
 	tests := []struct {
 		name         string
 		sidecarAgent string
-		input        []string
+		call         string
 		want         string
 	}{
 		{
-			name:         "legacy initialize clientInfo",
+			name:         "sidecar -agent-name when the request carries no clientInfo",
 			sidecarAgent: "Sidecar Fallback",
-			input: []string{
-				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"reviewer"}}}`,
-				`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-				listCall,
-			},
-			want: "reviewer",
-		},
-		{
-			name:         "non-ASCII clientInfo survives the header",
-			sidecarAgent: "Sidecar Fallback",
-			input: []string{
-				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Réviseur","version":"2.0"}}}`,
-				listCall,
-			},
-			want: "Réviseur 2.0",
-		},
-		{
-			name:         "sidecar -agent-name when the client sends no clientInfo",
-			sidecarAgent: "Sidecar Fallback",
-			input: []string{
-				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
-				listCall,
-			},
-			want: "Sidecar Fallback",
+			call:         bareCall,
+			want:         "Sidecar Fallback",
 		},
 		{
 			name: "primary -agent-name when the sidecar knows no name",
-			input: []string{
-				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-				listCall,
-			},
+			call: bareCall,
 			want: "Primary Fallback",
 		},
 		{
-			name:         "modern per-request clientInfo beats the forwarded name",
+			name:         "per-request clientInfo beats the forwarded name",
 			sidecarAgent: "Sidecar Fallback",
-			input: []string{
-				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"reviewer"}}}`,
-				modernCall,
-			},
-			want: "Modern Client",
+			call:         modernCall(`{"name":"Modern Client"}`),
+			want:         "Modern Client",
+		},
+		{
+			name:         "a non-ASCII clientInfo is attributed intact",
+			sidecarAgent: "Sidecar Fallback",
+			call:         modernCall(`{"name":"Réviseur","version":"2.0"}`),
+			want:         "Réviseur 2.0",
+		},
+		{
+			name:         "a non-ASCII sidecar name rides the header sentinel",
+			sidecarAgent: "Réviseur 日本",
+			call:         bareCall,
+			want:         "Réviseur 日本",
 		},
 	}
 
@@ -462,10 +462,10 @@ func TestProxyAttributesToolCallsToTheStdioClient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, proxy, out := proxyAgainstPrimary(t)
 			primary.AgentName = "Primary Fallback"
-			proxy.agentName = tc.sidecarAgent
+			proxy.agentName = truncateAgentName(tc.sidecarAgent)
 			logPath := persistPrimaryActivity(t, primary)
 
-			proxy.Run(strings.NewReader(strings.Join(tc.input, "\n") + "\n"))
+			proxy.Run(strings.NewReader(tc.call + "\n"))
 
 			for _, msg := range out.messages(t) {
 				if errObj, isErr := msg["error"]; isErr {
@@ -493,7 +493,7 @@ func TestProxyAttributesToolCallsToTheStdioClient(t *testing.T) {
 // entries of a bulk import, which log the resolved agent as given.
 func TestInvisibleConfiguredAgentNameIsTreatedAsUnset(t *testing.T) {
 	const invisible = "\x01\x1b\u200b\u200e\ufeff"
-	const listCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_wiki","arguments":{}}}`
+	const listCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_wiki","arguments":{},` + modernMeta + `}}`
 
 	built := NewMCPProxy("http://127.0.0.1:1/api/mcp", invisible, io.Discard)
 	defer built.stop()
@@ -510,10 +510,11 @@ func TestInvisibleConfiguredAgentNameIsTreatedAsUnset(t *testing.T) {
 	proxy.agentName = built.agentName
 	logPath := persistPrimaryActivity(t, primary)
 
-	saveCall := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_article","arguments":{"title":"Imported Page","content":"# imported"}}}`
+	saveCall := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_article",` +
+		`"arguments":{"title":"Imported Page","content":"# imported"},` + modernMeta + `}}`
 
 	proxy.Run(strings.NewReader(strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, listCall, saveCall,
+		listCall, saveCall,
 	}, "\n") + "\n"))
 
 	for _, msg := range out.messages(t) {
@@ -537,35 +538,29 @@ func TestInvisibleConfiguredAgentNameIsTreatedAsUnset(t *testing.T) {
 	}
 }
 
-// TestProxyClientNameHeader pins what the proxy sends: nothing until it knows a name, the Base64
-// sentinel for a name that cannot travel as a plain header, and the same header on a subscription
-// stream, which builds its request on another goroutine.
+// TestProxyClientNameHeader pins what the proxy sends: no header when it has no name of its own,
+// the Base64 sentinel for a name that cannot travel as a plain header, and the same header on a
+// subscription stream, which builds its request on another goroutine.
 func TestProxyClientNameHeader(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	proxy := &MCPProxy{endpoint: "http://127.0.0.1:1/api/mcp", shutdown: ctx, stop: cancel}
-
-	req, err := proxy.newRequest([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	// A sidecar configured with no name forwards none: the primary's own fallback applies.
+	nameless := NewMCPProxy("http://127.0.0.1:1/api/mcp", "", io.Discard)
+	defer nameless.stop()
+	req, err := nameless.newRequest([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
 	if err != nil {
 		t.Fatalf("newRequest failed: %v", err)
 	}
 	if got := req.Header.Get(clientNameHeader); got != "" {
-		t.Errorf("no name is known yet, but the proxy sent %q", got)
+		t.Errorf("a sidecar with no name forwarded %q", got)
 	}
 
-	// An initialize without clientInfo must not erase a name the client already gave.
-	for _, payload := range []string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"日本 Client"}}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}`,
-	} {
-		if _, err := proxy.newRequest([]byte(payload)); err != nil {
-			t.Fatalf("newRequest failed: %v", err)
-		}
-	}
+	proxy := NewMCPProxy("http://127.0.0.1:1/api/mcp", "日本 Client", io.Discard)
+	defer proxy.stop()
 
+	// The name is sanitized once at construction; every request carries it, encoded when it cannot
+	// travel as plain ASCII.
 	done := make(chan *http.Request, 1)
 	go func() {
-		req, _ := proxy.newRequest([]byte(`{"jsonrpc":"2.0","id":3,"method":"subscriptions/listen","params":{}}`))
+		req, _ := proxy.newRequest([]byte(`{"jsonrpc":"2.0","id":3,"method":"subscriptions/listen","params":{}`))
 		done <- req
 	}()
 	select {
@@ -1074,4 +1069,42 @@ func TestProxyChecksARejectedSubscription(t *testing.T) {
 			t.Errorf("the primary's error was not relayed: %s", lines[0])
 		}
 	})
+}
+
+// TestProxyRelaysTasksGet covers the tasks extension through the sidecar: a stdio client's
+// tasks/get reaches the primary with the headers the modern era requires, and the task record —
+// which lives in the primary's registry, not the sidecar's — comes back verbatim. The proxy needs
+// no tasks-specific code to do it: it mirrors Mcp-Method from the body for any modern request, and
+// the extension's methods carry no Mcp-Name, which methodsWithNameHeader deliberately omits them.
+func TestProxyRelaysTasksGet(t *testing.T) {
+	primary, proxy, out := proxyAgainstPrimary(t)
+
+	task, err := primary.tasks.create(60000, 500, nil, func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		return map[string]interface{}{"audited": true}, nil
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	primary.tasks.launch(task)
+	waitForTaskGoroutines(t, primary)
+
+	body := `{"jsonrpc":"2.0","id":9,"method":"tasks/get","params":{"taskId":"` + task.id + `","_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":` +
+		`{"extensions":{"io.modelcontextprotocol/tasks":{}}}}}}`
+	runUntilAnswered(t, proxy, out, body)
+	lines := stdoutLines(out)
+	if len(lines) != 1 {
+		t.Fatalf("stdout carries %d lines, want one:\n%s", len(lines), out.String())
+	}
+	msg := assertJSONRPCResponse(t, lines[0], float64(9))
+	result, ok := msg["result"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the relayed tasks/get carried no result: %s", lines[0])
+	}
+	if result["resultType"] != "complete" || result["taskId"] != task.id {
+		t.Errorf("the relayed result is not the task: %v", result)
+	}
+	if result["status"] != taskStatusCompleted {
+		t.Errorf("status = %v, want completed", result["status"])
+	}
 }

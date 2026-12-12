@@ -43,10 +43,11 @@ func TestNexWikiNameNeverBecomesTheAgent(t *testing.T) {
 func TestResolveAgentPrefersModernClientInfo(t *testing.T) {
 	srv := newTestServer(t)
 	srv.AgentName = "Configured Fallback"
-	srv.stdioClient.set("Stdio Client 1.0")
 	env := modernEnv(t, `{"name":"Claude Desktop","version":"1.4.2"}`)
 
-	if got := srv.resolveAgent(&JSONRPCRequest{FromStdio: true}, env); got != "Claude Desktop 1.4.2" {
+	// A stdio request carries no headers; its clientInfo rides in the request body like everything
+	// else and wins the same way.
+	if got := srv.resolveAgent(&JSONRPCRequest{}, env); got != "Claude Desktop 1.4.2" {
 		t.Errorf("stdio: agent = %q, want the per-request clientInfo to win", got)
 	}
 	httpReq := &JSONRPCRequest{Headers: forwardedName("Sidecar Client")}
@@ -70,22 +71,15 @@ func rawClientNameHeader(value string) http.Header {
 }
 
 func TestResolveAgentFallbackOrder(t *testing.T) {
-	stdioReq := &JSONRPCRequest{FromStdio: true}
+	// Stdio requests carry no headers, so a zero Headers is the shape they arrive in.
+	stdioReq := &JSONRPCRequest{}
 	tests := []struct {
 		name       string
-		stdio      string
 		configured string
 		req        *JSONRPCRequest
 		env        paramsEnvelope
 		want       string
 	}{
-		{
-			name:       "stdio handshake beats configured name",
-			stdio:      "Claude Desktop 1.4.2",
-			configured: "Configured Fallback",
-			req:        stdioReq,
-			want:       "Claude Desktop 1.4.2",
-		},
 		{
 			name:       "forwarded sidecar name beats configured name",
 			configured: "Configured Fallback",
@@ -97,15 +91,6 @@ func TestResolveAgentFallbackOrder(t *testing.T) {
 			configured: "Configured Fallback",
 			req:        &JSONRPCRequest{Headers: forwardedName("Réviseur 日本")},
 			want:       "Réviseur 日本",
-		},
-		{
-			// A web primary serves stdio too. Its stdio client's handshake says nothing about who
-			// sent an HTTP request, so crediting it would attribute one client's writes to another.
-			name:       "stdio handshake is not used for an HTTP request",
-			stdio:      "Claude Desktop 1.4.2",
-			configured: "Configured Fallback",
-			req:        &JSONRPCRequest{Headers: http.Header{}},
-			want:       "Configured Fallback",
 		},
 		{
 			name:       "a forwarded name that sanitizes to nothing falls through",
@@ -170,9 +155,6 @@ func TestResolveAgentFallbackOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newTestServer(t)
 			srv.AgentName = tc.configured
-			if tc.stdio != "" {
-				srv.stdioClient.set(tc.stdio)
-			}
 			if got := srv.resolveAgent(tc.req, tc.env); got != tc.want {
 				t.Errorf("agent = %q, want %q", got, tc.want)
 			}
@@ -213,38 +195,34 @@ func TestForwardedClientNameIsSanitized(t *testing.T) {
 	}
 }
 
-// TestLegacyInitializeCapturesClientOnStdioOnly covers the transport asymmetry.
-//
-// Stdio is one process talking to one client, so a handshake can be remembered for the connection.
-// HTTP is sessionless — §3.4 records that sessions were removed from the spec and that NexWiki
-// correctly ignores Mcp-Session-Id — so caching a legacy `initialize` there would attribute one
-// client's writes to another.
-func TestLegacyInitializeCapturesClientOnStdioOnly(t *testing.T) {
+// TestInitializeCapturesNothing pins what replaced the handshake's identity capture: initialize is
+// rejected before anything is recorded, so no connection can leave state that would credit a
+// later caller. Attribution on stdio is per-request clientInfo, which is transport-agnostic and
+// needs no remembering.
+func TestInitializeCapturesNothing(t *testing.T) {
 	initParams := json.RawMessage(`{"protocolVersion":"2025-06-18","clientInfo":{"name":"Cursor","version":"0.9"}}`)
 
-	t.Run("stdio remembers", func(t *testing.T) {
+	t.Run("a rejected handshake records nothing", func(t *testing.T) {
 		srv := newTestServer(t)
 		var out strings.Builder
-		srv.handleRequest(&out, &JSONRPCRequest{
-			JSONRPC: "2.0", Method: "initialize", ID: 1, Params: initParams, FromStdio: true,
+		status := srv.handleRequest(&out, &JSONRPCRequest{
+			JSONRPC: "2.0", Method: "initialize", ID: 1, Params: initParams,
 		})
-		if got := srv.resolveAgent(&JSONRPCRequest{FromStdio: true}, paramsEnvelope{}); got != "Cursor 0.9" {
-			t.Errorf("agent = %q, want %q after a stdio handshake", got, "Cursor 0.9")
+		if status != http.StatusBadRequest {
+			t.Fatalf("retired initialize must be HTTP 400, got %d", status)
 		}
-		if got := srv.resolveAgent(&JSONRPCRequest{Headers: http.Header{}}, paramsEnvelope{}); got != DefaultAgentName {
-			t.Errorf("agent = %q, want %q — a stdio handshake must not credit HTTP callers", got, DefaultAgentName)
+		// Nothing may survive the rejection: a later anonymous caller is attributed to the
+		// fallback, never to the client the handshake named.
+		if got := srv.resolveAgent(&JSONRPCRequest{}, paramsEnvelope{}); got != DefaultAgentName {
+			t.Errorf("agent = %q, want %q — a rejected handshake must not be remembered", got, DefaultAgentName)
 		}
 	})
 
-	t.Run("http does not", func(t *testing.T) {
+	t.Run("stdio attribution is per-request", func(t *testing.T) {
 		srv := newTestServer(t)
-		var out strings.Builder
-		srv.handleRequest(&out, &JSONRPCRequest{
-			JSONRPC: "2.0", Method: "initialize", ID: 1, Params: initParams, // FromStdio false
-		})
-		if got := srv.resolveAgent(&JSONRPCRequest{Headers: http.Header{}}, paramsEnvelope{}); got != DefaultAgentName {
-			t.Errorf("agent = %q, want %q — an HTTP handshake must not be cached for later callers",
-				got, DefaultAgentName)
+		env := modernEnv(t, `{"name":"Cursor","version":"0.9"}`)
+		if got := srv.resolveAgent(&JSONRPCRequest{}, env); got != "Cursor 0.9" {
+			t.Errorf("agent = %q, want %q from the request's own clientInfo", got, "Cursor 0.9")
 		}
 	})
 }
@@ -359,7 +337,7 @@ func TestTruncateAgentNameMatchesReference(t *testing.T) {
 // or Base64 around the name; the quadratic version took minutes for a few hundred kilobytes. The
 // work runs on its own goroutine so a regression fails at the deadline instead of hanging the suite.
 func TestAgentNameSanitizingTimeIsBounded(t *testing.T) {
-	// Generous: the slowest case, decoding the 8 MB initialize JSON under -race, can take about a
+	// Generous: the slowest case, decoding the 8 MB clientInfo JSON under -race, can take about a
 	// second on a loaded machine, while a quadratic regression takes minutes.
 	const budget = 10 * time.Second
 	within := func(t *testing.T, name string, run func() string) {
@@ -386,7 +364,6 @@ func TestAgentNameSanitizingTimeIsBounded(t *testing.T) {
 		name := strings.Repeat("日", (size-64)/3)
 		clientJSON := `{"name":"` + strings.Repeat("A", size-64) + `","version":"1.0"}`
 		env := modernEnv(t, clientJSON)
-		initParams := json.RawMessage(`{"clientInfo":` + clientJSON + `}`)
 		label := func(entry string) string { return entry + "/" + strconv.Itoa(size>>20) + "MB" }
 
 		within(t, label("sanitizer"), func() string { return truncateAgentName(name) })
@@ -395,11 +372,7 @@ func TestAgentNameSanitizingTimeIsBounded(t *testing.T) {
 			within(t, label("Base64 header"), func() string { return forwardedClientName(forwardedName(name)) })
 		}
 		within(t, label("_meta clientInfo"), func() string { return srv.resolveAgent(&JSONRPCRequest{}, env) })
-		within(t, label("initialize clientInfo"), func() string {
-			var identity agentIdentity
-			identity.rememberInitialize(initParams)
-			return identity.get()
-		})
+		within(t, label("clientInfo blob"), func() string { return parseClientInfo(json.RawMessage(clientJSON)) })
 		within(t, label("-agent-name"), func() string {
 			return (&Server{AgentName: name}).resolveAgent(&JSONRPCRequest{}, paramsEnvelope{})
 		})

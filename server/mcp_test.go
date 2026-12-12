@@ -793,29 +793,27 @@ func TestHandleRequest_Protocol(t *testing.T) {
 	tests := []struct {
 		name          string
 		method        string
-		params        string
-		wantError     bool
+		params        json.RawMessage
+		wantErrCode   int // 0 = success expected
 		wantResultKey string
 	}{
-		{"initialize", "initialize", "null", false, "protocolVersion"},
-		{"tools/list", "tools/list", "null", false, "tools"},
-		{"prompts/list", "prompts/list", "null", false, "prompts"},
-		{"unknown method", "unknown/method", "null", true, ""},
+		// The retired era: initialize itself, and any request naming a revision this server
+		// no longer serves, are both -32022 UnsupportedProtocolVersion.
+		{"initialize", "initialize", json.RawMessage(`null`), errCodeUnsupportedProtocolVersion, ""},
+		{"retired revision in _meta", "tools/list",
+			modernParams(t, "2025-06-18", nil), errCodeUnsupportedProtocolVersion, ""},
+		{"tools/list", "tools/list", modernParams(t, ModernProtocolVersion, nil), 0, "tools"},
+		{"prompts/list", "prompts/list", modernParams(t, ModernProtocolVersion, nil), 0, "prompts"},
+		{"no era signal", "tools/list", json.RawMessage(`null`), errCodeInvalidParams, ""},
+		{"unknown method", "unknown/method", modernParams(t, ModernProtocolVersion, nil), errCodeMethodNotFound, ""},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var params json.RawMessage
-			if tc.params == "null" {
-				params = json.RawMessage(`null`)
-			} else {
-				params = json.RawMessage(tc.params)
-			}
-
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				Method:  tc.method,
-				Params:  params,
+				Params:  tc.params,
 				ID:      id,
 			}
 
@@ -831,9 +829,17 @@ func TestHandleRequest_Protocol(t *testing.T) {
 				t.Fatalf("failed to parse response: %v (raw: %s)", err, buf.String())
 			}
 
-			if tc.wantError {
+			if tc.wantErrCode != 0 {
 				if resp.Error == nil {
-					t.Errorf("expected error response, got result: %v", resp.Result)
+					t.Errorf("expected error %d, got result: %v", tc.wantErrCode, resp.Result)
+					return
+				}
+				errMap, ok := resp.Error.(map[string]interface{})
+				if !ok {
+					t.Fatalf("error is %T, want an object: %v", resp.Error, resp.Error)
+				}
+				if int(errMap["code"].(float64)) != tc.wantErrCode {
+					t.Errorf("expected error %d, got %v: %v", tc.wantErrCode, errMap["code"], errMap["message"])
 				}
 			} else {
 				if resp.Error != nil {
@@ -872,9 +878,20 @@ func TestHandleRequest_PromptsGet(t *testing.T) {
 	srv := newMCPServer(t)
 	id := float64(1)
 
+	// prompts/get carries its arguments in the request body; wrap them in the era signal the
+	// modern dispatcher requires.
+	promptParams := func(t *testing.T, raw string) json.RawMessage {
+		t.Helper()
+		extra := map[string]interface{}{}
+		if err := json.Unmarshal(json.RawMessage(raw), &extra); err != nil {
+			t.Fatalf("bad params %q: %v", raw, err)
+		}
+		return modernParams(t, ModernProtocolVersion, extra)
+	}
+
 	// Valid prompt: article_creation_workflow
-	params := json.RawMessage(`{"name":"article_creation_workflow","arguments":{"title":"My Article","description":"A test article"}}`)
-	req := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", Params: params, ID: id}
+	req := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", ID: id,
+		Params: promptParams(t, `{"name":"article_creation_workflow","arguments":{"title":"My Article","description":"A test article"}}`)}
 	buf := &bytes.Buffer{}
 	srv.handleRequest(buf, req)
 
@@ -887,8 +904,8 @@ func TestHandleRequest_PromptsGet(t *testing.T) {
 	}
 
 	// Valid prompt: project_planning_workflow
-	params2 := json.RawMessage(`{"name":"project_planning_workflow","arguments":{"title":"Deploy Plan","project":"nexwiki"}}`)
-	req2 := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", Params: params2, ID: id}
+	req2 := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", ID: id,
+		Params: promptParams(t, `{"name":"project_planning_workflow","arguments":{"title":"Deploy Plan","project":"nexwiki"}}`)}
 	buf2 := &bytes.Buffer{}
 	srv.handleRequest(buf2, req2)
 
@@ -901,8 +918,8 @@ func TestHandleRequest_PromptsGet(t *testing.T) {
 	}
 
 	// Unknown prompt name
-	params3 := json.RawMessage(`{"name":"unknown_prompt","arguments":{}}`)
-	req3 := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", Params: params3, ID: id}
+	req3 := &JSONRPCRequest{JSONRPC: "2.0", Method: "prompts/get", ID: id,
+		Params: promptParams(t, `{"name":"unknown_prompt","arguments":{}}`)}
 	buf3 := &bytes.Buffer{}
 	srv.handleRequest(buf3, req3)
 
@@ -1381,51 +1398,60 @@ func TestHandleStreamableHTTP(t *testing.T) {
 		t.Errorf("POST invalid JSON: expected 400, got %d", w3.Code)
 	}
 
-	// POST with valid JSON-RPC initialize
+	// POST with the retired-era initialize handshake: -32022, reported as the HTTP 400 the
+	// modern error mapping gives it.
 	body := `{"jsonrpc":"2.0","method":"initialize","params":null,"id":1}`
 	req4 := newLoopbackRequest("POST", "/api/mcp", strings.NewReader(body))
 	req4.Header.Set("Content-Type", "application/json")
 	w4 := httptest.NewRecorder()
 	handler.ServeHTTP(w4, req4)
-	if w4.Code != http.StatusOK {
-		t.Errorf("POST valid request: expected 200, got %d", w4.Code)
+	if w4.Code != http.StatusBadRequest {
+		t.Errorf("POST initialize: expected 400, got %d", w4.Code)
 	}
 	var resp JSONRPCResponse
 	if err := json.Unmarshal(w4.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to parse response: %v", err)
 	}
-	if resp.Error != nil {
-		t.Errorf("expected success, got error: %v", resp.Error)
+	if resp.Error == nil {
+		t.Errorf("POST initialize: expected -32022, got result: %v", resp.Result)
+	} else {
+		errMap, _ := resp.Error.(map[string]interface{})
+		if code, _ := errMap["code"].(float64); int(code) != errCodeUnsupportedProtocolVersion {
+			t.Errorf("POST initialize: expected -32022, got %v", resp.Error)
+		}
 	}
 
-	// POST with tools/call
-	toolBody := `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"get_status_tags","arguments":{}},"id":2}`
+	// POST with tools/call, carrying the era signal and the mirrored headers.
+	toolBody := `{"jsonrpc":"2.0","method":"tools/call","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+		`":{}},"name":"get_status_tags","arguments":{}},"id":2}`
 	req5 := newLoopbackRequest("POST", "/api/mcp", strings.NewReader(toolBody))
 	req5.Header.Set("Content-Type", "application/json")
+	req5.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+	req5.Header.Set("Mcp-Method", "tools/call")
+	req5.Header.Set("Mcp-Name", "get_status_tags")
 	w5 := httptest.NewRecorder()
 	handler.ServeHTTP(w5, req5)
 	if w5.Code != http.StatusOK {
-		t.Errorf("POST tools/call: expected 200, got %d", w5.Code)
+		t.Errorf("POST tools/call: expected 200, got %d: %s", w5.Code, w5.Body.String())
 	}
 
-	// GET with immediate context cancel (SSE stream setup then exit)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately so the stream loop exits right away
-	req6 := newLoopbackRequest("GET", "/api/mcp", nil).WithContext(ctx)
+	// GET is answered 405 whatever the Accept header: the standalone SSE stream belonged to the
+	// retired era, and NexWiki mints no session for a stream to resume.
+	req6 := newLoopbackRequest("GET", "/api/mcp", nil)
 	req6.Header.Set("Accept", "text/event-stream")
 	w6 := httptest.NewRecorder()
 	handler.ServeHTTP(w6, req6)
-	if w6.Header().Get("Content-Type") != "text/event-stream" {
-		t.Errorf("GET SSE: expected text/event-stream, got %s", w6.Header().Get("Content-Type"))
+	if w6.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET SSE: expected 405, got %d", w6.Code)
 	}
 
-	// GET with unsupported Accept header
 	req7 := newLoopbackRequest("GET", "/api/mcp", nil)
 	req7.Header.Set("Accept", "application/json")
 	w7 := httptest.NewRecorder()
 	handler.ServeHTTP(w7, req7)
-	if w7.Code != http.StatusNotAcceptable {
-		t.Errorf("GET unsupported Accept: expected 406, got %d", w7.Code)
+	if w7.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET unsupported Accept: expected 405, got %d", w7.Code)
 	}
 }
 
@@ -1441,14 +1467,18 @@ func TestMCPEndpointRejectsDisallowedOrigins(t *testing.T) {
 	handler := mcpEndpoint(srv, WithBindHost("wiki.lan"))
 
 	const slug = "rejected-origin-write"
-	createBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_article",` +
-		`"arguments":{"title":"Rejected Origin Write","content":"# Written"}}}`
+	createBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+		`":{}},"name":"save_article","arguments":{"title":"Rejected Origin Write","content":"# Written"}}}`
 	newRequest := func(method, origin, host string) *http.Request {
 		var req *http.Request
 		switch method {
 		case http.MethodPost:
 			req = httptest.NewRequest(method, "/api/mcp", strings.NewReader(createBody))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+			req.Header.Set("Mcp-Method", "tools/call")
+			req.Header.Set("Mcp-Name", "save_article")
 		case http.MethodOptions:
 			req = httptest.NewRequest(method, "/api/mcp", nil)
 			req.Header.Set("Access-Control-Request-Method", http.MethodPost)
@@ -1522,6 +1552,10 @@ func TestStdioAcceptsLinesOverBufioDefault(t *testing.T) {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]interface{}{
+			"_meta": map[string]interface{}{
+				metaProtocolVersion:    ModernProtocolVersion,
+				metaClientCapabilities: map[string]interface{}{},
+			},
 			"name":      "save_article",
 			"arguments": map[string]interface{}{"title": "Large Stdio Article", "content": body},
 		},
@@ -1558,59 +1592,72 @@ func TestStdioAcceptsLinesOverBufioDefault(t *testing.T) {
 	}
 }
 
-// TestModernSubscriptionsListenOnStdio covers an era inversion and, since the stdio transport grew
-// real subscriptions, the request/response contract underneath it.
+// TestModernSubscriptionsListenOnStdio covers the stdio subscriptions contract: the request
+// shape a client must use, and the response contract underneath it.
 //
 // subscriptions/listen was introduced by the 2026-07-28 revision, but handleModernMethod has no
-// case for it — the HTTP transport lifts the method out of dispatch before the era branch, and
-// stdio did not. So a modern client, the only kind that knows the method exists, was answered
-// "Method not found", while a legacy client got the graceful acknowledgment.
-//
-// The acknowledgment alone was not enough, though: it is a *notification* and carries no id, so a
-// client was left waiting on a response to the long-lived request that never came. Every stdio
-// exit path now writes the closure response, which is what ends the wait.
+// case for it — both transports lift the method out of dispatch because its response *is* a
+// stream. Since the legacy era is retired, a request without the era signal is malformed like any
+// other; a well-formed one gets the acknowledgment and, on every exit path, the closure response
+// that ends the client's wait on the long-lived request.
 func TestModernSubscriptionsListenOnStdio(t *testing.T) {
 	srv := newTestServer(t)
 
-	for _, tc := range []struct{ name, params string }{
-		{"legacy", `{"notifications":{"resourcesListChanged":true}}`},
-		{"modern", `{"notifications":{"resourcesListChanged":true},"_meta":{` +
+	// A request carrying no era signal is rejected exactly like any other method.
+	t.Run("no era signal", func(t *testing.T) {
+		var out bytes.Buffer
+		req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(7), Method: "subscriptions/listen",
+			Params: json.RawMessage(`{"notifications":{"resourcesListChanged":true}}`)}
+		srv.handleRequest(&out, &req)
+
+		messages := decodeJSONLines(t, out.Bytes())
+		if len(messages) != 1 {
+			t.Fatalf("want a single error response, got %q", out.String())
+		}
+		errObj, ok := messages[0]["error"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("bare subscriptions/listen: expected an error, got %s", out.String())
+		}
+		if int(errObj["code"].(float64)) != errCodeInvalidParams {
+			t.Errorf("bare subscriptions/listen: error code = %v, want -32602", errObj["code"])
+		}
+	})
+
+	t.Run("modern", func(t *testing.T) {
+		params := `{"notifications":{"resourcesListChanged":true},"_meta":{` +
 			`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
-			`"io.modelcontextprotocol/clientCapabilities":{}}}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var out bytes.Buffer
-			req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(7), Method: "subscriptions/listen",
-				Params: json.RawMessage(tc.params)}
-			srv.handleRequest(&out, &req)
+			`"io.modelcontextprotocol/clientCapabilities":{}}}`
+		var out bytes.Buffer
+		req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(7), Method: "subscriptions/listen",
+			Params: json.RawMessage(params)}
+		srv.handleRequest(&out, &req)
 
-			messages := decodeJSONLines(t, out.Bytes())
-			if len(messages) < 2 {
-				t.Fatalf("want an acknowledgment and a response, got %d message(s): %q", len(messages), out.String())
-			}
+		messages := decodeJSONLines(t, out.Bytes())
+		if len(messages) < 2 {
+			t.Fatalf("want an acknowledgment and a response, got %d message(s): %q", len(messages), out.String())
+		}
 
-			ack := messages[0]
-			if _, isErr := ack["error"]; isErr {
-				t.Fatalf("subscriptions/listen returned an error: %s", out.String())
-			}
-			if ack["method"] != "notifications/subscriptions/acknowledged" {
-				t.Errorf("first message method = %v, want the acknowledgment", ack["method"])
-			}
+		ack := messages[0]
+		if _, isErr := ack["error"]; isErr {
+			t.Fatalf("subscriptions/listen returned an error: %s", out.String())
+		}
+		if ack["method"] != "notifications/subscriptions/acknowledged" {
+			t.Errorf("first message method = %v, want the acknowledgment", ack["method"])
+		}
 
-			// The long-lived request must be answered, or the client blocks until it times out.
-			closure := messages[len(messages)-1]
-			if closure["id"] != float64(7) {
-				t.Errorf("closure id = %v, want the subscriptions/listen request id 7", closure["id"])
-			}
-			result, ok := closure["result"].(map[string]interface{})
-			if !ok {
-				t.Fatalf("closure carried no result: %#v", closure)
-			}
-			if result["resultType"] != "complete" {
-				t.Errorf("closure resultType = %v, want \"complete\"", result["resultType"])
-			}
-		})
-	}
+		// The long-lived request must be answered, or the client blocks until it times out.
+		closure := messages[len(messages)-1]
+		if closure["id"] != float64(7) {
+			t.Errorf("closure id = %v, want the subscriptions/listen request id 7", closure["id"])
+		}
+		result, ok := closure["result"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("closure carried no result: %#v", closure)
+		}
+		if result["resultType"] != "complete" {
+			t.Errorf("closure resultType = %v, want \"complete\"", result["resultType"])
+		}
+	})
 }
 
 // decodeJSONLines splits a stdio transcript into its newline-delimited JSON-RPC messages. The

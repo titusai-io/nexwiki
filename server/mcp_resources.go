@@ -43,26 +43,13 @@ func slugFromResourceURI(uri string) (string, bool) {
 }
 
 // modernResourceCapability describes the resources feature to a 2026-07-28 client. Both
-// sub-features are genuinely supported there: the article set changes as documents are created and
+// sub-features are genuinely supported: the article set changes as documents are created and
 // deleted, and individual articles change as they are edited — and a subscriptions/listen stream
 // delivers both, honouring resourceSubscriptions for the second.
 func modernResourceCapability() map[string]interface{} {
 	return map[string]interface{}{
 		"listChanged": true,
 		"subscribe":   true,
-	}
-}
-
-// legacyResourceCapability describes the same feature to an initialize-based client, which reads
-// the words differently.
-//
-// listChanged holds: notifications/resources/list_changed is delivered on the standalone GET SSE
-// stream those revisions define. subscribe does not, because in those revisions it promises the
-// resources/subscribe RPC — a method the 2026-07-28 revision replaced with subscriptions/listen and
-// that NexWiki therefore does not implement. Claiming it sent legacy clients to a -32601.
-func legacyResourceCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"listChanged": true,
 	}
 }
 

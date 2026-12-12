@@ -1580,7 +1580,33 @@ func (srv *Server) toolSaveArticle(args json.RawMessage) (interface{}, *JSONRPCE
 		}
 		if sArgs.LoadedVersion != nil {
 			if existing.Version > 0 && *sArgs.LoadedVersion != existing.Version {
-				return ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: versionConflictMessage(existing.Type, existing.Slug, existing.Version, *sArgs.LoadedVersion)}}}, nil
+				sent := *sArgs.LoadedVersion
+				refusal := ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: versionConflictMessage(existing.Type, existing.Slug, existing.Version, sent)}}}
+				// Modern era, elicitation-capable client: the fix is one number the client can
+				// be asked for, so ask for it instead of refusing. A client that declared nothing
+				// keeps the plain conflict error, byte for byte.
+				if mrtr := mrtrContextFromArgs(args); mrtr != nil {
+					answer, rpcErr := resolveElicitation(mrtr, mrtrKeyRefreshVersion)
+					if rpcErr != nil {
+						return nil, rpcErr
+					}
+					switch answer.Action {
+					case elicitAccept:
+						loaded, ok := elicitIntField(answer.Content, "loaded_version")
+						if !ok || loaded != existing.Version {
+							// No usable answer, or the document moved again while the form was
+							// open: still-missing input, so ask again with what is now true.
+							return versionRefreshElicitation(existing), nil
+						}
+						*sArgs.LoadedVersion = loaded
+					case elicitDecline, elicitCancel:
+						return refusal, nil
+					default:
+						return versionRefreshElicitation(existing), nil
+					}
+				} else {
+					return refusal, nil
+				}
 			}
 		}
 
@@ -1883,6 +1909,11 @@ func (srv *Server) toolAppendArticle(args json.RawMessage) (interface{}, *JSONRP
 		return nil, &JSONRPCError{Code: -32602, Message: "Missing or invalid arguments. 'slug' and 'content' are required."}
 	}
 
+	if refusal := secretRefusal("document", content, "", ""); refusal != nil {
+		return *refusal, nil
+	}
+	secretNote := secretWarning(warnedSecrets(content, "", ""))
+
 	existing, err := srv.Storage.GetArticle(aArgs.Slug)
 	if err != nil {
 		return ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("Error: article with slug '%s' not found", aArgs.Slug)}}}, nil
@@ -1890,7 +1921,31 @@ func (srv *Server) toolAppendArticle(args json.RawMessage) (interface{}, *JSONRP
 
 	if aArgs.LoadedVersion != nil {
 		if existing.Version > 0 && *aArgs.LoadedVersion != existing.Version {
-			return ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: versionConflictMessage(existing.Type, existing.Slug, existing.Version, *aArgs.LoadedVersion)}}}, nil
+			sent := *aArgs.LoadedVersion
+			refusal := ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: versionConflictMessage(existing.Type, existing.Slug, existing.Version, sent)}}}
+			// Same MRTR exchange as save_article's conflict: the client is asked for the current
+			// version, and a client that declared no elicitation support keeps the plain conflict
+			// error, byte for byte.
+			if mrtr := mrtrContextFromArgs(args); mrtr != nil {
+				answer, rpcErr := resolveElicitation(mrtr, mrtrKeyRefreshVersion)
+				if rpcErr != nil {
+					return nil, rpcErr
+				}
+				switch answer.Action {
+				case elicitAccept:
+					loaded, ok := elicitIntField(answer.Content, "loaded_version")
+					if !ok || loaded != existing.Version {
+						return versionRefreshElicitation(existing), nil
+					}
+					*aArgs.LoadedVersion = loaded
+				case elicitDecline, elicitCancel:
+					return refusal, nil
+				default:
+					return versionRefreshElicitation(existing), nil
+				}
+			} else {
+				return refusal, nil
+			}
 		}
 	}
 
@@ -1905,11 +1960,6 @@ func (srv *Server) toolAppendArticle(args json.RawMessage) (interface{}, *JSONRP
 	if summary == "" {
 		summary = fmt.Sprintf("Appended content to %s", existing.Title)
 	}
-
-	if refusal := secretRefusal("document", content, "", ""); refusal != nil {
-		return *refusal, nil
-	}
-	secretNote := secretWarning(warnedSecrets(content, "", ""))
 
 	art, err := srv.Storage.SaveArticleWithOverrides(existing.Slug, existing.Title, newContent, existing.Description, existing.Source, existing.Resource, summary, existing.Tags, existing.Type, ArticleOverrides{KeepSlug: true})
 	if err != nil {
@@ -2000,7 +2050,40 @@ func (srv *Server) toolDeleteArticle(args json.RawMessage) (interface{}, *JSONRP
 			msg.WriteString("Resolve what the check could not see first")
 		}
 		msg.WriteString(" (wiki_health reports unreadable and misplaced entries in detail), or call delete_article again with break_links: true to delete anyway.\n")
-		return ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: msg.String()}}}, nil
+		refusal := ToolResponse{IsError: true, Content: []ToolContent{{Type: "text", Text: msg.String()}}}
+
+		// Modern era, elicitation-capable client: ask instead of refusing. The refusal text is
+		// the decline answer verbatim, and an accepted break_links: true is exactly the argument
+		// the retry would otherwise have carried — so the exchange changes shape, never what the
+		// client is able to do. Without a context (a client that declared no elicitation support)
+		// the refusal below is the whole behavior, as it always was.
+		if mrtr := mrtrContextFromArgs(args); mrtr != nil {
+			answer, rpcErr := resolveElicitation(mrtr, mrtrKeyConfirmBreakLinks)
+			if rpcErr != nil {
+				return nil, rpcErr
+			}
+			switch answer.Action {
+			case elicitAccept:
+				breakLinks, ok := elicitBoolField(answer.Content, "break_links")
+				if !ok {
+					// An accept with no usable answer is missing input, not a bad request:
+					// the specification says to ask again, not to fail.
+					return deleteBreakLinksElicitation(existing.Slug, linkers, incomplete), nil
+				}
+				if !breakLinks {
+					return refusal, nil
+				}
+				dArgs.BreakLinks = true
+			case elicitDecline, elicitCancel:
+				return refusal, nil
+			default:
+				// First attempt, or a retry that carried no answer for the key: ask.
+				return deleteBreakLinksElicitation(existing.Slug, linkers, incomplete), nil
+			}
+		}
+		if !dArgs.BreakLinks {
+			return refusal, nil
+		}
 	}
 
 	err = srv.Storage.DeleteArticle(existing.Slug)

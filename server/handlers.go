@@ -42,10 +42,6 @@ type Server struct {
 	// provenance.go.
 	AgentName string
 
-	// stdioClient holds the identity from a legacy `initialize` on the stdio connection, which is
-	// the only transport where a handshake can be attributed for the life of a connection.
-	stdioClient agentIdentity
-
 	// stdioOut is the serialized stdout channel for the stdio transport, set by StartMCPServer.
 	// Subscription goroutines and the request loop both write through it so their lines cannot
 	// interleave. Nil when no stdio loop is running — a subscription then closes immediately
@@ -62,6 +58,12 @@ type Server struct {
 	// see lookup_damper.go. Nil is safe — every method tolerates a nil receiver — so a Server
 	// built without one simply never dampens.
 	damper *lookupDamper
+
+	// tasks holds the live background tasks for the io.modelcontextprotocol/tasks extension
+	// (see mcp_tasks.go). Per-server so independent Server instances never share a task namespace
+	// and so graceful shutdown can drain running tasks before storage closes. Zero value is ready
+	// to use, matching tests that construct &Server{} directly.
+	tasks taskRegistry
 
 	// shuttingDown is closed when the process begins a graceful shutdown. Every long-lived
 	// response stream selects on it and returns.

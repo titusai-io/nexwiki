@@ -34,9 +34,10 @@ import (
 // proxy can relay those notifications to stdout as they arrive — so a stdio client gets live
 // subscriptions, which a standalone stdio server cannot offer.
 //
-// The one thing a pipe loses is the stdio handshake. A standalone server remembers the client name
-// from a legacy `initialize`, but the primary receives these calls over sessionless HTTP, so the
-// proxy remembers the name itself and forwards it on every request (see clientNameHeader).
+// The proxy is a blind forwarder: it relays each message verbatim and adds only the mirrored
+// headers the primary requires plus this sidecar's own -agent-name (see clientNameHeader). A
+// stdio client's identity travels per request in `_meta` clientInfo like everything else, so
+// there is nothing to capture and nothing to remember.
 
 // proxyRequestTimeout bounds a single forwarded request. Long enough for a slow OKF bundle import,
 // short enough that a wedged primary does not hang the client forever. Streaming responses
@@ -74,10 +75,6 @@ type MCPProxy struct {
 	// here exactly as it would if this process were running standalone, rather than being ignored
 	// in favor of the primary's.
 	agentName string
-	// stdioClient holds the name from the stdio client's legacy `initialize`, the identity a
-	// standalone server would remember for the connection. agentIdentity is locked, which matters
-	// here: subscription streams build their requests on their own goroutines.
-	stdioClient agentIdentity
 }
 
 // NewDirectTransport returns the HTTP transport a sidecar uses to reach its primary: the default
@@ -176,11 +173,11 @@ func (p *MCPProxy) logf(format string, args ...interface{}) {
 }
 
 // newRequest builds the HTTP request for a JSON-RPC payload, mirroring the metadata headers the
-// modern era requires.
+// primary requires.
 //
-// This is the crux of the conversion: stdio has no headers, but a modern request over HTTP MUST
-// carry MCP-Protocol-Version, Mcp-Method, and Mcp-Name matching the body, or the primary rejects
-// it with -32020. The proxy derives them from the body it is already forwarding.
+// This is the crux of the conversion: stdio has no headers, but a request over HTTP MUST carry
+// MCP-Protocol-Version, Mcp-Method, and Mcp-Name matching the body, or the primary rejects it. The
+// proxy derives them from the body it is already forwarding.
 func (p *MCPProxy) newRequest(payload []byte) (*http.Request, error) {
 	req, err := http.NewRequest(http.MethodPost, p.endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -195,20 +192,18 @@ func (p *MCPProxy) newRequest(payload []byte) (*http.Request, error) {
 	}
 	parseErr := json.Unmarshal(payload, &parsed)
 	env := parseParamsEnvelope(parsed.Params)
-	if parseErr == nil && parsed.Method == "initialize" && !isModernRequest(nil, env) {
-		// The capture a standalone stdio server makes from the same handshake.
-		p.stdioClient.rememberInitialize(parsed.Params)
-	}
 	p.setClientNameHeader(req)
 
 	if parseErr != nil {
 		return req, nil // let the primary report the parse error
 	}
 
-	// nil headers: the message arrived on stdio, so the body is the only era signal there is. The
-	// headers this function is about to synthesize are the ones the primary will check.
+	// nil headers: the message arrived on stdio, so the body is the only signal there is. A
+	// message carrying no era signal is forwarded as-is and the primary answers it as malformed;
+	// one naming a retired revision is answered -32022 by the primary. Either way this proxy does
+	// not reinterpret it — the headers it is about to synthesize are the ones the primary checks.
 	if !isModernRequest(nil, env) {
-		return req, nil // legacy era: no mirrored headers required
+		return req, nil
 	}
 
 	req.Header.Set("MCP-Protocol-Version", env.Meta.ProtocolVersion)
@@ -221,16 +216,12 @@ func (p *MCPProxy) newRequest(payload []byte) (*http.Request, error) {
 	return req, nil
 }
 
-// setClientNameHeader forwards who the stdio client is, since the primary cannot learn it from a
-// handshake it never saw: the name from the client's `initialize`, else this sidecar's own
-// -agent-name. The primary still prefers a modern request's per-request clientInfo over it.
+// setClientNameHeader forwards this sidecar's configured name, so a call relayed from a stdio
+// client that sends no clientInfo is credited here rather than to the primary's fallback. The
+// primary still prefers a request's per-request clientInfo over it.
 func (p *MCPProxy) setClientNameHeader(req *http.Request) {
-	name := p.stdioClient.get()
-	if name == "" {
-		name = p.agentName
-	}
-	if name != "" {
-		req.Header.Set(clientNameHeader, encodeHeaderValue(name))
+	if p.agentName != "" {
+		req.Header.Set(clientNameHeader, encodeHeaderValue(p.agentName))
 	}
 }
 

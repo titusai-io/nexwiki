@@ -338,10 +338,10 @@ func TestProseOnlyToolsAreUnchangedOnTheWire(t *testing.T) {
 	}
 }
 
-// TestStructuredOutputSurvivesBothEras pins that structured output is a property of the tool, not
-// of a transport. The modern envelope rebuilds the result object to add resultType, so a payload
-// could be dropped there without any legacy test noticing.
-func TestStructuredOutputSurvivesBothEras(t *testing.T) {
+// TestStructuredOutputSurvivesTheModernEnvelope pins that structured output is a property of the
+// tool, not of a transport. The modern envelope rebuilds the result object to add resultType, so a
+// payload could be dropped there without a lower-level test noticing.
+func TestStructuredOutputSurvivesTheModernEnvelope(t *testing.T) {
 	srv := newMCPServer(t)
 	params := modernParams(t, ModernProtocolVersion, map[string]interface{}{
 		"name": "get_wiki_overview", "arguments": map[string]interface{}{},
@@ -367,28 +367,22 @@ func TestStructuredOutputSurvivesBothEras(t *testing.T) {
 		t.Errorf("modern structuredContent lost its payload: %v", structured)
 	}
 
-	// tools/list must advertise the schema in both eras, or a modern client cannot discover
-	// what a legacy client can.
-	for era, listParams := range map[string]json.RawMessage{
-		"modern": modernParams(t, ModernProtocolVersion, nil),
-		"legacy": nil,
-	} {
-		listEnvelope, _ := callModern(t, srv, "tools/list", listParams, nil)
-		tools := listEnvelope["result"].(map[string]interface{})["tools"].([]interface{})
-		var found bool
-		for _, raw := range tools {
-			entry := raw.(map[string]interface{})
-			if entry["name"] != "get_wiki_overview" {
-				continue
-			}
-			found = true
-			if _, present := entry["outputSchema"]; !present {
-				t.Errorf("%s era: get_wiki_overview is missing its outputSchema", era)
-			}
+	// tools/list must advertise the schema, or a client cannot discover what a tool emits.
+	listEnvelope, _ := callModern(t, srv, "tools/list", modernParams(t, ModernProtocolVersion, nil), nil)
+	tools := listEnvelope["result"].(map[string]interface{})["tools"].([]interface{})
+	var found bool
+	for _, raw := range tools {
+		entry := raw.(map[string]interface{})
+		if entry["name"] != "get_wiki_overview" {
+			continue
 		}
-		if !found {
-			t.Errorf("%s era: get_wiki_overview is absent from tools/list", era)
+		found = true
+		if _, present := entry["outputSchema"]; !present {
+			t.Errorf("get_wiki_overview is missing its outputSchema")
 		}
+	}
+	if !found {
+		t.Errorf("get_wiki_overview is absent from tools/list")
 	}
 }
 

@@ -261,6 +261,29 @@ var wikiHealthTool = toolDef{
 	Behavior: toolBehavior{Title: "Wiki Health", ReadOnly: true},
 }
 
+// wiki_health task pacing, for the io.modelcontextprotocol/tasks extension. The audit scans the
+// whole corpus, so its runtime grows with the wiki; an hour of retention is comfortably past any
+// plausible audit and matches the TTL the tasks specification's own example uses, while a
+// one-second suggested poll interval keeps progress responsive without load — tasks/get is a
+// locked map lookup.
+const (
+	wikiHealthTaskTTLms  = 3600000 // 1 hour
+	wikiHealthTaskPollMs = 1000    // 1 second
+)
+
+// wikiHealthTaskWork returns the work a wiki_health task runs: the same code path the synchronous
+// call takes, with the same params and resolved agent, so the task's result is exactly what the
+// synchronous call would have returned. The audit reads the whole corpus — link graph, memories,
+// activity log — so its runtime grows with the wiki, which is what tasks exist for: the client
+// gets a durable handle instead of holding a connection open. Clients that have not declared the
+// extension never reach this; wiki_health stays synchronous for them, unchanged.
+func wikiHealthTaskWork(params json.RawMessage, srv *Server, req *JSONRPCRequest, env paramsEnvelope) taskWork {
+	agent := srv.resolveAgent(req, env)
+	return func(map[string]json.RawMessage) (interface{}, *JSONRPCError) {
+		return srv.executeToolCall(params, agent)
+	}
+}
+
 // HealthArgs holds optional filters/caps for the wiki_health tool.
 type HealthArgs struct {
 	StaleDays int `json:"stale_days"`

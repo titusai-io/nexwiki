@@ -6,7 +6,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -25,9 +24,8 @@ import (
 // attributed to the wiki itself, and on an unconfigured one to the literal string "AI Agent". The
 // column could not distinguish two agents — which is the only thing it exists to do.
 //
-// Meanwhile the identity was already arriving on the wire and being discarded: the modern era
-// decodes `io.modelcontextprotocol/clientInfo` into requestMeta and nothing read it, and legacy
-// `initialize` carries `clientInfo` that was never looked at.
+// Meanwhile the identity was already arriving on the wire and being discarded: the protocol
+// decodes `io.modelcontextprotocol/clientInfo` into requestMeta and nothing read it.
 //
 // Attribution is self-reported by the client. It is a provenance hint, not an authentication
 // claim, and nothing downstream may treat it as one — see SECURITY.md.
@@ -41,37 +39,13 @@ const DefaultAgentName = "AI Agent"
 // rather than trust.
 const maxAgentNameBytes = 120
 
-// clientInfo is the MCP `clientInfo` shape, identical in both eras: legacy sends it inside
-// `initialize` params, modern sends it per request under a reserved `_meta` key.
+// clientInfo is the MCP `clientInfo` shape. A client sends it per request under the reserved
+// `_meta` key, which is the only identity channel the protocol has: there is no handshake to
+// capture and no session to remember a name in.
 type clientInfo struct {
 	Name    string `json:"name"`
 	Title   string `json:"title"`
 	Version string `json:"version"`
-}
-
-// agentIdentity holds the identity captured from a single stdio connection.
-//
-// Stdio is the only transport where a handshake can be remembered: it is one process talking to
-// one client for the life of the connection. HTTP is sessionless by design — §3.4 records that the
-// 2026-07-28 revision removed sessions and that NexWiki correctly ignores Mcp-Session-Id — so a
-// legacy `initialize` arriving over HTTP has nothing to attach to, and caching it there would
-// attribute one client's writes to another. A sidecar, which does see its client's handshake,
-// forwards the name per request instead; see clientNameHeader.
-type agentIdentity struct {
-	mu   sync.RWMutex
-	name string
-}
-
-func (a *agentIdentity) set(name string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.name = name
-}
-
-func (a *agentIdentity) get() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.name
 }
 
 // describeClient renders a clientInfo as an attribution string: "Claude Desktop 1.4.2", falling
@@ -164,37 +138,12 @@ func parseClientInfo(raw json.RawMessage) string {
 	return describeClient(info)
 }
 
-// rememberStdioClient captures the client identity from a legacy `initialize` on the stdio
-// transport, for the life of the connection. Called only from the stdio path — see agentIdentity.
-func (srv *Server) rememberStdioClient(params json.RawMessage) {
-	srv.stdioClient.rememberInitialize(params)
-}
-
-// rememberInitialize records the client name from legacy `initialize` params. A handshake with no
-// usable clientInfo keeps the name already held rather than erasing it. Shared by the standalone
-// stdio server and the sidecar proxy, so a client is credited the same way through either.
-func (a *agentIdentity) rememberInitialize(params json.RawMessage) {
-	if len(params) == 0 {
-		return
-	}
-	var initParams struct {
-		ClientInfo json.RawMessage `json:"clientInfo"`
-	}
-	if err := json.Unmarshal(params, &initParams); err != nil {
-		return
-	}
-	if name := parseClientInfo(initParams.ClientInfo); name != "" {
-		a.set(name)
-	}
-}
-
-// clientNameHeader carries a client name over HTTP for a request whose body cannot: a legacy
-// request has no per-request clientInfo, and HTTP keeps no handshake to recall one from.
+// clientNameHeader carries a client name over HTTP for a request whose body carries none.
 //
-// The `-mcp-only` sidecar is what sends it. It sees its stdio client's `initialize`, so it forwards
-// that name — or its own -agent-name when the client gave none — on every request it proxies.
-// Without it, every call through a sidecar was credited to the primary's fallback. Any other HTTP
-// client may set it too, which is no weaker than clientInfo: both are self-reported.
+// The `-mcp-only` sidecar is what sends it: it knows its stdio client's configured name, and it
+// forwards that name — or its own -agent-name when the client gave none — on every request it
+// proxies. Without it, every call through a sidecar was credited to the primary's fallback. Any
+// other HTTP client may set it too, which is no weaker than clientInfo: both are self-reported.
 const clientNameHeader = "X-NexWiki-Client-Name"
 
 // forwardedClientName reads clientNameHeader, reversing the Base64 sentinel the sidecar applies to a
@@ -206,14 +155,13 @@ func forwardedClientName(headers http.Header) string {
 
 // resolveAgent decides who to credit for the request in hand, most specific source first:
 //
-//  1. Per-request `_meta` clientInfo (modern era). The cleanest source and the reason this needs no
-//     session state — 2026-07-28 puts client info on every request.
-//  2. The identity the request's transport carries: on stdio, the name captured from a legacy
-//     `initialize` on this connection; over HTTP, the X-NexWiki-Client-Name header a sidecar
-//     forwards. Each applies only to its own transport. A web primary also serves stdio, and
-//     crediting its stdio client with HTTP calls would attribute one client's writes to another.
-//  3. The configured NEXWIKI_AGENT_NAME / -agent-name. What a direct legacy HTTP client, a curl
-//     script, or an SDK that sends no client info gets.
+//  1. Per-request `_meta` clientInfo. The cleanest source and the reason this needs no connection
+//     state — 2026-07-28 puts client info on every request, on either transport.
+//  2. The X-NexWiki-Client-Name header a sidecar forwards over HTTP. Stdio carries no headers, so
+//     it has no equivalent source: a stdio client is expected to send clientInfo (source 1), and
+//     one that does not is credited by the configuration below, like any other anonymous caller.
+//  3. The configured NEXWIKI_AGENT_NAME / -agent-name. What a direct HTTP client, a curl script, or
+//     an SDK that sends no client info gets.
 //  4. "AI Agent".
 //
 // NEXWIKI_NAME is deliberately absent from this list. It is the wiki's title and never meant
@@ -224,14 +172,10 @@ func (srv *Server) resolveAgent(req *JSONRPCRequest, env paramsEnvelope) string 
 			return name
 		}
 	}
-	if req != nil {
-		var name string
-		if req.FromStdio {
-			name = srv.stdioClient.get()
-		} else {
-			name = forwardedClientName(req.Headers)
-		}
-		if name != "" {
+	// Gated on the headers being present so stdio requests — which carry none — never consult a
+	// header channel that does not exist for them.
+	if req != nil && req.Headers != nil {
+		if name := forwardedClientName(req.Headers); name != "" {
 			return name
 		}
 	}

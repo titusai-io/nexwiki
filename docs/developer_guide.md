@@ -12,7 +12,7 @@ NexWiki is engineered as a zero-dependency, self-contained single binary contain
   * Written in **Go 1.27+** using standard library routing (`net/http` method matching introduced in Go 1.22+).
   * Full-text search powered by [Bleve](https://github.com/blevesearch/bleve) with disk-backed indexing.
   * Flat-file Open Knowledge Format (OKF v0.2) markdown storage with gzip-compressed revision histories.
-  * Real-time Server-Sent Events (SSE) bus and dual-era Model Context Protocol (MCP) server supporting Stdio and Streamable HTTP.
+  * Real-time Server-Sent Events (SSE) bus and Model Context Protocol (MCP) server (2026-07-28 revision) supporting Stdio and Streamable HTTP.
   * Statically compiled with `CGO_ENABLED=0` for pure portability across any Linux, macOS, or Windows environment.
 * **Frontend Web Application**:
   * Built with **React 19**, **TypeScript**, and **Tailwind CSS v4**.
