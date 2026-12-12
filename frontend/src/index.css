@@ -46,16 +46,16 @@
 /* Runtime defaults. useTheme overwrites these on :root once /api/themes resolves; until then (and
    if that request fails) these are what the app renders with. */
 :root {
-  --bg-primary: #f8fafc;
+  --bg-primary: #f7f8fa;
   --bg-secondary: #ffffff;
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
-  --border-color: #e2e8f0;
-  --accent-primary: #4f46e5;
-  --accent-secondary: #7c3aed;
-  --accent-hover: #3730a3;
-  --accent-bg: #e0e7ff;
+  --text-muted: #5b677a;
+  --border-color: #dde3ec;
+  --accent-primary: #3b4fa8;
+  --accent-secondary: #5c548a;
+  --accent-hover: #2c3c86;
+  --accent-bg: #eef1fa;
 }
 
 @layer base {
