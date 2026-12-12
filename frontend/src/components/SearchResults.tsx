@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, ArrowLeft, Clock, AlertCircle } from 'lucide-react';
 import { formatRelativeTime } from '../utils';
+import { ThemeOrnament } from './ThemeOrnament';
 
 interface SearchResult {
   title: string;
@@ -14,12 +15,16 @@ interface SearchResultsProps {
   initialQuery: string;
   onNavigate: (slug: string) => void;
   wikiName: string;
+  activeTheme: string;
+  darkMode: boolean;
 }
 
 export const SearchResults: React.FC<SearchResultsProps> = ({
   initialQuery,
   onNavigate,
-  wikiName
+  wikiName,
+  activeTheme,
+  darkMode,
 }) => {
   const [query, setQuery] = useState(initialQuery);
   const [activeSearch, setActiveSearch] = useState(initialQuery);
@@ -81,13 +86,13 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
   };
 
   return (
-    <div className="flex-1 h-screen flex flex-col bg-slate-50 dark:bg-slate-950/40 min-w-0">
+    <div className="flex-1 h-screen flex flex-col bg-themeBgPrimary min-w-0">
       
       {/* Search Bar Top Header Panel */}
-      <div className="p-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md flex items-center gap-4 select-none">
+      <div className="p-4 border-b border-themeBorder bg-themeBgSecondary/80 backdrop-blur-md flex items-center gap-4 select-none">
         <button
           onClick={() => onNavigate('home')}
-          className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all"
+          className="p-2 rounded-xl border border-themeBorder bg-themeBgSecondary text-themeTextMuted hover:text-themeTextPrimary hover:bg-themeBgPrimary active:scale-95 transition-all cursor-pointer"
           title="Return to Dashboard"
         >
           <ArrowLeft size={16} />
@@ -95,13 +100,13 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
 
         <form onSubmit={handleSubmit} className="flex-1 max-w-2xl">
           <div className="relative group">
-            <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-themeTextMuted group-focus-within:text-themeAccent transition-colors" />
             <input
               type="text"
               placeholder={`Search ${wikiName}...`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="w-full pl-11 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 dark:focus:ring-emerald-500 text-sm text-slate-700 dark:text-slate-250 transition-all placeholder:text-slate-400"
+              className="w-full pl-11 pr-4 py-2 rounded-xl bg-themeBgPrimary border border-themeBorder focus:outline-hidden focus:ring-2 focus:ring-themeAccent text-sm text-themeTextPrimary transition-all placeholder:text-themeTextMuted"
             />
           </div>
         </form>
@@ -113,7 +118,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
           
           {/* Search Metrics Bar */}
           {!isLoading && (
-            <div className="text-xs text-slate-400 dark:text-slate-500 font-semibold select-none">
+            <div className="text-xs text-themeTextMuted font-semibold select-none">
               About {results.length} result{results.length === 1 ? '' : 's'} ({timeTakenMs}ms)
             </div>
           )}
@@ -123,21 +128,21 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
             <div className="space-y-6 animate-pulse select-none">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="space-y-2">
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-2/3"></div>
-                  <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded-md w-1/3"></div>
-                  <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded-md w-full"></div>
+                  <div className="h-4 bg-themeBorder/70 rounded-md w-2/3"></div>
+                  <div className="h-3 bg-themeBorder/70 rounded-md w-1/3"></div>
+                  <div className="h-3 bg-themeBorder/70 rounded-md w-full"></div>
                 </div>
               ))}
             </div>
           ) : results.length === 0 ? (
             // No matches found display & tip sheet
-            <div className="p-8 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900/40 text-center space-y-4">
-              <AlertCircle size={32} className="mx-auto text-slate-400 dark:text-slate-500" />
-              <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">
+            <div className="p-8 border border-dashed border-themeBorder rounded-2xl bg-themeBgSecondary text-center space-y-4">
+              <AlertCircle size={32} className="mx-auto text-themeTextMuted" />
+              <h3 className="text-base font-bold text-themeTextPrimary">
                 No results found for "{activeSearch}"
               </h3>
               
-              <div className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto text-left space-y-2">
+              <div className="text-xs text-themeTextMuted max-w-sm mx-auto text-left space-y-2">
                 <p className="font-semibold text-center mb-2">Search tips to try:</p>
                 <ul className="list-disc pl-4 space-y-1">
                   <li>Double check spelling and keywords.</li>
@@ -153,17 +158,17 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
               {results.map((hit) => (
                 <div
                   key={hit.slug}
-                  className="group space-y-1.5 p-4 rounded-xl hover:bg-white dark:hover:bg-slate-900/30 transition-all duration-150 cursor-pointer"
+                  className="group space-y-1.5 p-4 rounded-xl border border-transparent hover:bg-themeBgSecondary hover:border-themeBorder transition-all duration-150 cursor-pointer"
                   onClick={() => onNavigate(hit.slug)}
                 >
-                  {/* Google blue/indigo Title link */}
-                  <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400 group-hover:underline underline-offset-4 decoration-2 decoration-indigo-400/50">
+                  {/* Result Title link */}
+                  <h3 className="text-lg font-bold text-themeAccent group-hover:text-themeAccentHover group-hover:underline underline-offset-4 decoration-2 decoration-themeAccent/50 transition-colors">
                     {hit.title}
                   </h3>
 
-                  {/* Google green URL line — derived from the live origin so it stays correct
+                  {/* Canonical URL line — derived from the live origin so it stays correct
                       behind a custom port, a Docker port remap, or a reverse-proxied domain */}
-                  <div className="font-mono text-[10px] text-emerald-600 dark:text-emerald-500/80 truncate select-all">
+                  <div className="font-mono text-[10px] text-themeAccentSecondary truncate select-all">
                     {window.location.origin}/articles/{hit.slug}
                   </div>
 
@@ -172,7 +177,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                     {hit.snippets.map((snippet, idx) => (
                       <p
                         key={idx}
-                        className="text-xs leading-relaxed text-slate-500 dark:text-slate-400 selection:bg-yellow-200 dark:selection:bg-yellow-950/40"
+                        className="text-xs leading-relaxed text-themeTextSecondary selection:bg-themeAccentBg"
                         dangerouslySetInnerHTML={{
                           __html: `... ${snippet} ...`
                         }}
@@ -181,7 +186,7 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
                   </div>
 
                   {/* Relative update stamp */}
-                  <div className="flex items-center gap-1 text-[9px] font-bold text-slate-400 dark:text-slate-500 pt-1 select-none">
+                  <div className="flex items-center gap-1 text-[9px] font-bold text-themeTextMuted pt-1 select-none">
                     <Clock size={10} />
                     <span>Edited {formatRelativeTime(hit.timestamp)}</span>
                   </div>
@@ -189,6 +194,8 @@ export const SearchResults: React.FC<SearchResultsProps> = ({
               ))}
             </div>
           )}
+
+          <ThemeOrnament themeName={activeTheme} darkMode={darkMode} className="mt-10 mb-2" />
 
         </div>
       </div>

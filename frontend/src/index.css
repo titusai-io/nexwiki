@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* v3's `darkMode: 'class'` has no config-file equivalent in v4; the class strategy is declared
-   here instead. useTheme toggles `.dark` on <html>, and every one of the 16 built-in themes has a
+   here instead. useTheme toggles `.dark` on <html>, and every one of the 25 built-in themes has a
    dark variant riding on this selector, so it is the single highest-risk line in the migration. */
 @custom-variant dark (&:where(.dark, .dark *));
 

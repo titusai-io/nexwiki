@@ -28,7 +28,7 @@ describe('Hero', () => {
   it('renders wiki name', async () => {
     mockFetch();
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Test Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Test Wiki" activeTheme="default" darkMode={false} />);
     });
     await waitFor(() => expect(screen.getByText('Test Wiki')).toBeInTheDocument());
   });
@@ -36,7 +36,7 @@ describe('Hero', () => {
   it('renders with articles (shows article count)', async () => {
     mockFetch();
     await act(async () => {
-      render(<Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />);
+      render(<Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     // The article count badge shows total articles
     expect(screen.getByText(String(mockArticles.length))).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe('Hero', () => {
   it('shows "Create Wiki Article" action card', async () => {
     mockFetch();
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     expect(screen.getByText('Create Wiki Article')).toBeInTheDocument();
   });
@@ -54,7 +54,7 @@ describe('Hero', () => {
     const onCreateNew = vi.fn();
     mockFetch();
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={onCreateNew} wikiName="Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={onCreateNew} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     await userEvent.click(screen.getByText('Create Wiki Article'));
     expect(onCreateNew).toHaveBeenCalledWith('article');
@@ -63,7 +63,7 @@ describe('Hero', () => {
   it('handles fetch error for status tags gracefully', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network error')));
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     // Should not crash
     expect(screen.getByText('Wiki')).toBeInTheDocument();
@@ -72,7 +72,7 @@ describe('Hero', () => {
   it('renders directory sections', async () => {
     mockFetch();
     await act(async () => {
-      render(<Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />);
+      render(<Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     expect(screen.getByText(/Wiki Index/i)).toBeInTheDocument();
   });
@@ -80,7 +80,7 @@ describe('Hero', () => {
   it('shows agent plan card', async () => {
     mockFetch();
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     expect(screen.getByText('Create Agent Plan')).toBeInTheDocument();
   });
@@ -89,10 +89,24 @@ describe('Hero', () => {
     const onCreateNew = vi.fn();
     mockFetch();
     await act(async () => {
-      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={onCreateNew} wikiName="Wiki" />);
+      render(<Hero articles={[]} onNavigate={vi.fn()} onCreateNew={onCreateNew} wikiName="Wiki" activeTheme="default" darkMode={false} />);
     });
     await userEvent.click(screen.getByText('Create Agent Plan'));
     expect(onCreateNew).toHaveBeenCalledWith('plan');
+  });
+
+  it('renders the theme ornament for holiday themes and omits it for default', async () => {
+    mockFetch();
+    const { rerender } = render(
+      <Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="christmas" darkMode={false} />,
+    );
+    await waitFor(() => expect(screen.getByTestId('theme-ornament')).toBeInTheDocument());
+    expect(screen.getByTestId('theme-ornament')).toHaveAttribute('data-theme-motif', 'christmas');
+
+    rerender(
+      <Hero articles={[]} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />,
+    );
+    expect(screen.queryByTestId('theme-ornament')).not.toBeInTheDocument();
   });
 });
 
@@ -101,9 +115,19 @@ const completedPlan: Article = {
   created_at: '2024-01-01T00:00:00Z', timestamp: '2024-01-15T00:00:00Z', version: 1,
 };
 
-const renderHero = (articles: Article[], restoreUiState = false) =>
+const renderHero = (articles: Article[], restoreUiState = false, activeTheme = 'default', darkMode = false) =>
   act(async () => {
-    render(<Hero articles={articles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" restoreUiState={restoreUiState} />);
+    render(
+      <Hero
+        articles={articles}
+        onNavigate={vi.fn()}
+        onCreateNew={vi.fn()}
+        wikiName="Wiki"
+        activeTheme={activeTheme}
+        darkMode={darkMode}
+        restoreUiState={restoreUiState}
+      />,
+    );
   });
 
 describe('Hero plans filter default', () => {
@@ -135,7 +159,7 @@ describe('Hero dashboard state persistence', () => {
     let unmountHero: () => void;
     await act(async () => {
       const { unmount } = render(
-        <Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" />,
+        <Hero articles={mockArticles} onNavigate={vi.fn()} onCreateNew={vi.fn()} wikiName="Wiki" activeTheme="default" darkMode={false} />,
       );
       unmountHero = unmount;
     });
