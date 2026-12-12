@@ -6,13 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-12
+
 ### Added
+- **MCP extension negotiation**: `server/discover` now advertises `capabilities.extensions` — the vendor extension `io.github.titusai-io/nexwiki-okf` (every document is an OKF v0.2 concept document at rest) and `io.modelcontextprotocol/tasks`. Clients declare extensions per request in `_meta` clientCapabilities; an undeclared or unknown extension id means core behavior, never an error.
+- **Guarded refusals become elicitation forms (MRTR)**: a `delete_article` blocked by backlinks, and a `save_article`/`append_article` version conflict, answer an `input_required` form to clients that declared form-mode elicitation support — naming the linking documents, or the current version — and the confirmed retry proceeds. Clients that declared nothing get the plain refusal or conflict, byte-identically.
+- **Background `wiki_health` via the tasks extension**: a declaring client's `tools/call` of `wiki_health` answers a task result with a `taskId` to poll through `tasks/get` (one-hour TTL, cooperative `tasks/cancel`); a client that never declared the extension is answered `-32021` naming it. Running background tasks are drained at shutdown.
 - **9 new built-in US holiday and observance themes with dynamic Easter scheduling**: added `presidents-day`, `easter`, `earth-day`, `mothers-day`, `flag-day`, `fathers-day`, `juneteenth`, `constitution-day`, and `indigenous-peoples-day`, bringing the built-in catalog to 25 dual-mode themes (`default` plus 24 holiday and remembrance themes). `easter` uses dynamic Gregorian Easter scheduling (`dynamic: "easter"`, active `[Easter - 5 days, Easter + 2 days]`, shown as `Easter (movable)` in Theme Manager).
 - **Subtle traditional seasonal view motifs**: all 24 built-in holiday and remembrance themes render a quiet, softly colored traditional SVG tailpiece centered at the bottom of the Home, Article, and Search views, adapting to Light and Dark modes. Motifs are omitted in `default` and custom themes as well as in the Markdown Editor, 404 view, and print/PDF exports.
 
 ### Changed
+- **BREAKING: the MCP server serves only the `2026-07-28` protocol revision**: the `initialize` handshake, the legacy `ping`, the standalone GET SSE stream, and the legacy capability set are gone. A request naming a retired revision, or calling `initialize`, is rejected with `-32022` listing the revision this server implements — the rejection is the upgrade instruction; a request carrying no era signal is answered `-32602` as malformed; `GET`/`DELETE` on `/api/mcp` answer `405`. Clients predating the `2026-07-28` revision are no longer served. Client identity still travels per-request in `_meta` clientInfo on both transports.
 - **Refined all 16 existing built-in dual-mode theme palettes**: reworked the Light and Dark palettes for `default` and the 15 original holiday/remembrance themes for traditional aesthetics and WCAG AA readability.
 - **Migrated remaining hardcoded view surfaces to active theme tokens**: replaced hardcoded color classes across the Article Reader, Search Results, 404 view, Backlinks panel, and dropdown menus with active theme tokens.
+
+### Fixed
+- The README listed **9 built-in MCP tools**, stale since the 0.24.0 consolidation to 7; it now states 7, consistent with every other document.
 
 ## [0.25.0] — 2026-12-11
 
@@ -740,7 +749,8 @@ Completes the memory-enforcement work begun in 0.14.0. That release moved three 
 ### Added
 - CI/CD pipeline.
 
-[Unreleased]: https://github.com/titusai-io/nexwiki/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/titusai-io/nexwiki/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/titusai-io/nexwiki/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/titusai-io/nexwiki/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/titusai-io/nexwiki/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/titusai-io/nexwiki/compare/v0.22.0...v0.23.0
