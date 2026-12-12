@@ -382,6 +382,9 @@ func main() {
 		stopCtx, closeCtx, cancel := shutdownContexts()
 		defer cancel()
 		stopStdio(stopCtx) // returns at once after EOF: Serve has returned, so nothing is in progress
+		if err := srv.WaitTasks(stopCtx); err != nil {
+			log.Printf("Warning: background MCP tasks were still running at the shutdown deadline: %v", err)
+		}
 		closeResources(closeCtx)
 		return
 	}
@@ -511,6 +514,12 @@ func main() {
 				log.Printf("Warning: graceful shutdown timed out: %v", err)
 			}
 			<-writersStopped
+			// Drain background MCP tasks after HTTP and stdio have stopped accepting new requests,
+			// so no new task can start and none is left reading storage or logging activity once
+			// closeResources runs.
+			if err := srv.WaitTasks(stopCtx); err != nil {
+				log.Printf("Warning: background MCP tasks were still running at the shutdown deadline: %v", err)
+			}
 			// Checked here, not at the end: the writers' deadline also passes while storage closes.
 			writersOverran = stopCtx.Err() != nil
 			closeResources(closeCtx)

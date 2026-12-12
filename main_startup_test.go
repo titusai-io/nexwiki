@@ -288,7 +288,8 @@ func TestStorageFailureAfterBindReportsTheStorageError(t *testing.T) {
 func TestStandaloneMCPOnlyServesItsOwnWiki(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, "wiki")
-	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_article","arguments":{"slug":"home"}}}` + "\n"
+	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+		server.ModernProtocolVersion + `","io.modelcontextprotocol/clientCapabilities":{}},"name":"read_article","arguments":{"slug":"home"}}}` + "\n"
 
 	// Nothing answers on a free port, so the probe finds no primary and the process runs standalone.
 	run := startMain(t, home, strings.NewReader(request), "-mcp-only", "-port", freePort(t), "-data", dataDir)

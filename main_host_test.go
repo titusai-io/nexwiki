@@ -51,6 +51,11 @@ func requestWithHost(t *testing.T, method, addr, path, host, body string) (int, 
 	req.Host = host
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+		if path == "/api/mcp" && method == http.MethodPost {
+			// Mirror the era signal the way the only MCP body this file sends (tools/list) requires.
+			req.Header.Set("MCP-Protocol-Version", server.ModernProtocolVersion)
+			req.Header.Set("Mcp-Method", "tools/list")
+		}
 	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
@@ -74,7 +79,10 @@ func TestWebServerChecksTheHost(t *testing.T) {
 		port := freePort(t)
 		startWebServer(t, "127.0.0.1", port)
 		addr := "127.0.0.1:" + port
-		const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+		// The era signal and mirrored headers a conformant client sends; the Host check is what
+		// this test pins, not the MCP contract, so the body just has to be one the server accepts.
+		const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+			server.ModernProtocolVersion + `","io.modelcontextprotocol/clientCapabilities":{}}}}`
 
 		for _, host := range []string{"evil.example:" + port, "evil.example", "localhost.:" + port} {
 			for _, rq := range []struct{ method, path, body string }{

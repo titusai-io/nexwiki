@@ -160,15 +160,20 @@ func (h *hostCheckHandler) reachedHandlers() []string {
 	return append([]string(nil), h.reached...)
 }
 
-// hostCheckRequest builds a request with no Origin, as a browser sends a same-origin GET. A GET to
-// /api/mcp asks for the event stream with a cancelled context, so it ends at once if served.
+// hostCheckRequest builds a request with no Origin, as a browser sends a same-origin GET. The POST
+// carries the era signal and the mirrored headers the modern transport requires; a GET to /api/mcp
+// is answered 405 (the standalone stream belonged to the retired era) and ends at once either way.
 func hostCheckRequest(method, path, host string) *http.Request {
 	var req *http.Request
 	if method == http.MethodPost {
 		req = httptest.NewRequest(method, path, strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_article",`+
-				`"arguments":{"title":"Host Check Write","content":"# Written"}}}`))
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"`+
+				metaProtocolVersion+`":"`+ModernProtocolVersion+`","`+metaClientCapabilities+
+				`":{}},"name":"save_article","arguments":{"title":"Host Check Write","content":"# Written"}}}`))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+		req.Header.Set("Mcp-Method", "tools/call")
+		req.Header.Set("Mcp-Name", "save_article")
 	} else {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -296,7 +301,10 @@ func TestEnableCORSServesAllowedHosts(t *testing.T) {
 			}
 			h := newHostCheckHandler(t, opts...)
 
-			for _, path := range []string{"/api/okf/export", "/api/config", "/api/mcp", "/"} {
+			// GET /api/mcp is deliberately absent: the standalone SSE stream belonged to the
+			// retired era, and the endpoint now answers GET with 405 — the Host check still
+			// covers /api/mcp through the POST below.
+			for _, path := range []string{"/api/okf/export", "/api/config", "/"} {
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, hostCheckRequest(http.MethodGet, path, tc.host))
 				if w.Code != http.StatusOK {
@@ -308,8 +316,8 @@ func TestEnableCORSServesAllowedHosts(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Errorf("POST /api/mcp Host %s: expected 200, got %d: %s", tc.host, w.Code, w.Body.String())
 			}
-			if got := len(h.reachedHandlers()); got != 5 {
-				t.Errorf("%d requests reached handlers, want 5: %v", got, h.reachedHandlers())
+			if got := len(h.reachedHandlers()); got != 4 {
+				t.Errorf("%d requests reached handlers, want 4: %v", got, h.reachedHandlers())
 			}
 			if _, err := h.srv.Storage.GetArticle("host-check-write"); err != nil {
 				t.Errorf("tools/call with an allowed Host did not create the article: %v", err)
@@ -466,8 +474,10 @@ func TestEnableCORSAcceptsSameOriginOnAllowedHosts(t *testing.T) {
 
 	write := func(origin, host string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/mcp",
-			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{`+modernMeta+`}}`))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+		req.Header.Set("Mcp-Method", "tools/list")
 		req.Header.Set("Origin", origin)
 		req.Host = host
 		w := httptest.NewRecorder()
@@ -544,8 +554,10 @@ func TestEnableCORSListedOriginHostNeedsAnExactOrigin(t *testing.T) {
 
 	write := func(origin string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/mcp",
-			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{`+modernMeta+`}}`))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+		req.Header.Set("Mcp-Method", "tools/list")
 		req.Header.Set("Origin", origin)
 		req.Host = "wiki.example.com"
 		w := httptest.NewRecorder()

@@ -376,9 +376,14 @@ func TestMCPImportOKFBundleLogsEachSavedDocument(t *testing.T) {
 			t.Fatalf("write bundle: %v", err)
 		}
 		args, _ := json.Marshal(map[string]string{"path": path})
-		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"import_okf_bundle","arguments":` + string(args) + `}}`
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"` +
+			metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+			`":{}},"name":"import_okf_bundle","arguments":` + string(args) + `}}`
 		req := httptest.NewRequest("POST", "/api/mcp", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", ModernProtocolVersion)
+		req.Header.Set("Mcp-Method", "tools/call")
+		req.Header.Set("Mcp-Name", "import_okf_bundle")
 		req.Header.Set(clientNameHeader, "importer")
 		w := httptest.NewRecorder()
 		srv.HandleStreamableHTTP(w, req)

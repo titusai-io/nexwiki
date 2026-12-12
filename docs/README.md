@@ -27,6 +27,7 @@ An advanced technical and user guide covering the flat-file gzipped backup and c
 A comprehensive technical manual describing the always-on Go MCP engine:
 * **Transport Layers**: Connecting AI clients over standard input/output (Stdio) or Streamable HTTP network streams.
 * **Exposed Tools**: In-depth explanations of all seven consolidated tools including search and paged listing, read with backlinks, unified document save with optimistic locking, append, link-guarded deletion, wiki overview, and wiki health auditing.
+* **Protocol Features**: The `2026-07-28` revision's extensions framework, MRTR structured refusals for guarded calls, and the tasks extension for running `wiki_health` in the background.
 * **Client Configurations**: Step-by-step setup guides for Claude Desktop and Cursor IDE.
 
 ### 4. [NexWiki Tags & AI Agent Memories Guide](./tags.md)

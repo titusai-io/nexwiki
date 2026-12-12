@@ -448,8 +448,9 @@ func (h *stdioHarness) send(line string) <-chan struct{} {
 }
 
 func createArticleRequest(id int, title string) string {
-	return `{"jsonrpc":"2.0","id":` + strconv.Itoa(id) + `,"method":"tools/call","params":{"name":"save_article","arguments":{"title":"` +
-		title + `","content":"# body"}}}`
+	return `{"jsonrpc":"2.0","id":` + strconv.Itoa(id) + `,"method":"tools/call","params":{"_meta":{"` +
+		metaProtocolVersion + `":"` + ModernProtocolVersion + `","` + metaClientCapabilities +
+		`":{}},"name":"save_article","arguments":{"title":"` + title + `","content":"# body"}}}`
 }
 
 // TestStdioStopWaitsForRequestInProgress covers the stdio loop at shutdown: Stop lets the request
